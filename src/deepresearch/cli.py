@@ -1,0 +1,224 @@
+from __future__ import annotations
+
+import argparse
+from datetime import datetime
+from pathlib import Path
+
+from openai import AuthenticationError
+
+from .benchmark import run_benchmark
+from .config import ChatTurn
+from .env import load_dotenv
+from .git_ops import GitRepo
+from .kimi_client import KimiClient
+from .loop import ensure_results_tsv, last_keep_commit, read_results, run_autoresearch_loop
+from .program import load_program
+from .runtime import load_session, run_research_turn, save_session
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Autoresearch-style deep research chat with benchmark scoring and git keep/discard."
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    setup_parser = subparsers.add_parser("setup", help="Initialize git and create an autoresearch branch.")
+    setup_parser.add_argument("--tag", default=None, help="Branch tag. Defaults to today's date, e.g. apr10.")
+    setup_parser.add_argument("--branch-prefix", default="autoresearch")
+    setup_parser.add_argument("--remote-url", default=None, help="Optional GitHub remote URL to add as origin.")
+
+    chat_parser = subparsers.add_parser("chat", help="Run one deep research chat turn.")
+    chat_parser.add_argument("question", help="Question to research.")
+    chat_parser.add_argument("--session", default="default", help="Session name for conversation memory.")
+    chat_parser.add_argument("--fresh", action="store_true", help="Ignore saved session history.")
+    chat_parser.add_argument("--model", default="kimi-k2.5")
+    chat_parser.add_argument("--artifacts-dir", default="artifacts")
+
+    bench_parser = subparsers.add_parser("benchmark", help="Run the fixed benchmark suite on the current program.")
+    bench_parser.add_argument("--model", default="kimi-k2.5")
+    bench_parser.add_argument("--benchmark-file", default="benchmarks/default.jsonl")
+    bench_parser.add_argument("--artifacts-dir", default="artifacts")
+
+    iterate_parser = subparsers.add_parser("iterate", help="Run the autoresearch loop.")
+    iterate_parser.add_argument("--model", default="kimi-k2.5")
+    iterate_parser.add_argument("--benchmark-file", default="benchmarks/default.jsonl")
+    iterate_parser.add_argument("--artifacts-dir", default="artifacts")
+    iterate_parser.add_argument("--rounds", type=int, default=3)
+    iterate_parser.add_argument("--forever", action="store_true")
+    iterate_parser.add_argument("--push-on-keep", action="store_true")
+
+    restore_parser = subparsers.add_parser("restore", help="Reset git to the last kept commit.")
+    restore_parser.add_argument("--commit", default=None, help="Restore to a specific commit instead of the last keep.")
+
+    push_parser = subparsers.add_parser("push", help="Push the current branch to origin.")
+    push_parser.add_argument("--remote", default="origin")
+
+    status_parser = subparsers.add_parser("status", help="Show git and results status.")
+    status_parser.add_argument("--results-file", default="results.tsv")
+
+    return parser
+
+
+def default_tag() -> str:
+    now = datetime.now()
+    return now.strftime("%b%d").lower()
+
+
+def setup_repo(tag: str | None, branch_prefix: str, remote_url: str | None) -> None:
+    repo = GitRepo(Path.cwd())
+    if not repo.is_repo():
+        repo.init()
+    tracked_files = [
+        ".gitignore",
+        ".env.example",
+        "README.md",
+        "requirements.txt",
+        "pyproject.toml",
+        "program.md",
+        "benchmarks",
+        "src",
+    ]
+    ensure_results_tsv(Path("results.tsv"))
+    if not repo.has_commits():
+        repo.commit_paths(tracked_files, "baseline")
+        repo.rename_current_branch("main")
+    if remote_url and not repo.has_remote("origin"):
+        repo.add_remote("origin", remote_url)
+
+    branch = f"{branch_prefix}/{tag or default_tag()}"
+    if repo.branch_exists(branch):
+        raise RuntimeError(f"Branch already exists: {branch}")
+    repo.ensure_clean_tracked_files()
+    repo.create_branch(branch)
+    print(f"Initialized git branch: {branch}")
+    print("results.tsv is ready and stays untracked.")
+
+
+def run_chat_command(args: argparse.Namespace) -> None:
+    client = KimiClient(model=args.model)
+    program = load_program(Path("program.md"))
+    sessions_dir = Path("sessions")
+    session_path = sessions_dir / f"{args.session}.json"
+    history = [] if args.fresh else load_session(session_path)
+    output_dir = Path(args.artifacts_dir) / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-chat-{args.session}"
+    run = run_research_turn(
+        client,
+        program=program,
+        question=args.question,
+        turns=history,
+        output_dir=output_dir,
+    )
+    history.extend(
+        [
+            ChatTurn(role="user", content=args.question),
+            ChatTurn(role="assistant", content=run.answer),
+        ]
+    )
+    save_session(session_path, history)
+    print(run.answer)
+    print(f"\n[artifacts={output_dir}]")
+
+
+def run_benchmark_command(args: argparse.Namespace) -> None:
+    client = KimiClient(model=args.model)
+    program = load_program(Path("program.md"))
+    output_dir = Path(args.artifacts_dir) / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-benchmark"
+    summary, _ = run_benchmark(
+        client,
+        program=program,
+        benchmark_path=Path(args.benchmark_file),
+        output_dir=output_dir,
+    )
+    print(f"overall_score={summary.overall_score:.4f}")
+    print(f"citation_quality={summary.citation_quality:.4f}")
+    print(f"recency_handling={summary.recency_handling:.4f}")
+    print(f"case_count={summary.case_count}")
+    print(f"[artifacts={output_dir}]")
+
+
+def run_iterate_command(args: argparse.Namespace) -> None:
+    client = KimiClient(model=args.model)
+    summary = run_autoresearch_loop(
+        client,
+        repo_root=Path.cwd(),
+        program_path=Path("program.md"),
+        benchmark_path=Path(args.benchmark_file),
+        artifacts_root=Path(args.artifacts_dir),
+        results_path=Path("results.tsv"),
+        rounds=None if args.forever else args.rounds,
+        forever=args.forever,
+        push_on_keep=args.push_on_keep,
+    )
+    print(f"best_overall_score={summary.overall_score:.4f}")
+
+
+def run_restore_command(args: argparse.Namespace) -> None:
+    repo = GitRepo(Path.cwd())
+    if not repo.is_repo():
+        raise RuntimeError("Not a git repository.")
+    repo.ensure_clean_tracked_files()
+    target = args.commit or last_keep_commit(Path("results.tsv"))
+    if not target:
+        raise RuntimeError("Could not find a keep commit in results.tsv.")
+    repo.reset_hard(target)
+    print(f"Restored to {target}")
+
+
+def run_push_command(args: argparse.Namespace) -> None:
+    repo = GitRepo(Path.cwd())
+    if not repo.is_repo():
+        raise RuntimeError("Not a git repository.")
+    if not repo.has_remote(args.remote):
+        raise RuntimeError(f"No git remote named {args.remote}.")
+    repo.push_current(args.remote)
+    print(f"Pushed {repo.current_branch()} to {args.remote}")
+
+
+def run_status_command(args: argparse.Namespace) -> None:
+    repo = GitRepo(Path.cwd())
+    if repo.is_repo():
+        print(f"branch={repo.current_branch()}")
+        if repo.has_commits():
+            print(f"commit={repo.current_commit(short=True)}")
+    else:
+        print("branch=(not a git repo)")
+    rows = read_results(Path(args.results_file))
+    print(f"results_rows={len(rows)}")
+    if rows:
+        last = rows[-1]
+        print(f"last_status={last['status']}")
+        print(f"last_score={last['overall_score']}")
+        print(f"last_description={last['description']}")
+
+
+def main() -> None:
+    load_dotenv()
+    parser = build_parser()
+    args = parser.parse_args()
+    try:
+        if args.command == "setup":
+            setup_repo(args.tag, args.branch_prefix, args.remote_url)
+        elif args.command == "chat":
+            run_chat_command(args)
+        elif args.command == "benchmark":
+            run_benchmark_command(args)
+        elif args.command == "iterate":
+            run_iterate_command(args)
+        elif args.command == "restore":
+            run_restore_command(args)
+        elif args.command == "push":
+            run_push_command(args)
+        elif args.command == "status":
+            run_status_command(args)
+    except AuthenticationError:
+        raise SystemExit(
+            "Kimi authentication failed. Replace MOONSHOT_API_KEY with a valid API key and try again."
+        )
+    except KeyboardInterrupt:
+        raise SystemExit("Interrupted by user.")
+    except Exception as exc:
+        raise SystemExit(f"Error: {exc}")
+
+
+if __name__ == "__main__":
+    main()

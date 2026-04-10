@@ -1,0 +1,12 @@
+__pycache__/
+.pytest_cache/
+.venv/
+artifacts/
+sessions/
+*.pyc
+*.pyo
+*.pyd
+*.log
+.env
+results.tsv
+autoresearch-reference/
