@@ -202,6 +202,10 @@ def run_autoresearch_loop(
                 output_dir=round_dir / "benchmark",
                 progress_callback=lambda message, round_number=iteration: emit(f"round {round_number}: {message}"),
             )
+        except KeyboardInterrupt:
+            repo.reset_hard(base_commit)
+            emit(f"第 {iteration} 轮被手动中断，已回滚到 {base_commit}。")
+            raise
         except Exception:
             repo.reset_hard(base_commit)
             append_result(

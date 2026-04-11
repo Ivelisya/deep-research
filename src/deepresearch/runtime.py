@@ -9,6 +9,48 @@ from .config import ChatTurn, ResearchProgram, ResearchRun
 from .kimi_client import KimiClient
 
 
+PLAN_MAX_TOKENS = 1400
+WEB_RESEARCH_MAX_TOKENS = 4096
+CRITIQUE_MAX_TOKENS = 1800
+PLAN_PROMPT_CHAR_BUDGET = 1600
+ANSWER_PROMPT_CHAR_BUDGET = 1200
+ANSWER_PROMPT_RETRY_CHAR_BUDGET = 700
+CRITIQUE_ANSWER_CHAR_BUDGET = 5000
+
+
+def _compact_text(text: str, max_chars: int) -> str:
+    normalized_lines = [line.strip() for line in text.replace("\r\n", "\n").splitlines() if line.strip()]
+    normalized = "\n".join(normalized_lines).strip()
+    if len(normalized) <= max_chars:
+        return normalized
+
+    kept_lines: list[str] = []
+    remaining_budget = max_chars - len("\n[已为控制上下文长度省略剩余内容]")
+    current_size = 0
+    for line in normalized_lines:
+        line_size = len(line) + (1 if kept_lines else 0)
+        if current_size + line_size > remaining_budget:
+            break
+        kept_lines.append(line)
+        current_size += line_size
+    compacted = "\n".join(kept_lines).strip()
+    if not compacted:
+        compacted = normalized[:remaining_budget].strip()
+    return f"{compacted}\n[已为控制上下文长度省略剩余内容]"
+
+
+def _looks_like_context_limit_error(message: str) -> bool:
+    normalized = message.lower()
+    patterns = (
+        "token limit",
+        "context length",
+        "maximum context",
+        "too many tokens",
+        "requested:",
+    )
+    return any(pattern in normalized for pattern in patterns)
+
+
 def render_history(turns: list[ChatTurn], window: int) -> str:
     recent_turns = turns[-window:] if window > 0 else turns
     if not recent_turns:
@@ -41,6 +83,7 @@ def build_plan_prompt(program: ResearchProgram, question: str, turns: list[ChatT
         "请为下一次回答先生成一份研究简报。\n\n"
         f"会话上下文：\n{render_history(turns, program.session_window)}\n\n"
         f"用户问题：\n{question}\n\n"
+        "要求：请尽量使用简洁要点，不要写成长篇报告，总长度尽量控制在 600 字以内。\n\n"
         "输出部分：\n"
         "1. 核心问题\n"
         "2. 子问题\n"
@@ -50,26 +93,55 @@ def build_plan_prompt(program: ResearchProgram, question: str, turns: list[ChatT
     )
 
 
-def build_answer_prompt(program: ResearchProgram, question: str, turns: list[ChatTurn], plan: str) -> str:
+def build_answer_prompt(
+    program: ResearchProgram,
+    question: str,
+    turns: list[ChatTurn],
+    plan: str,
+    *,
+    compact_mode: bool = False,
+) -> str:
+    history_text = render_history(turns, program.session_window)
+    compacted_history = _compact_text(history_text, ANSWER_PROMPT_CHAR_BUDGET)
+    compacted_plan = _compact_text(
+        plan,
+        ANSWER_PROMPT_RETRY_CHAR_BUDGET if compact_mode else ANSWER_PROMPT_CHAR_BUDGET,
+    )
+    if compact_mode:
+        header = (
+            "请以 deep research 对话助手的身份回答用户。\n"
+            "当前请求曾触发上下文过长，因此你必须用更精简的方式联网研究与作答。\n"
+            "优先回答最关键的问题、保留最重要的日期和来源、避免重复铺垫。\n"
+            "直接输出给用户的最终答案。\n\n"
+        )
+        history_block = "会话上下文（压缩）：\n没有额外历史，聚焦当前问题。\n\n"
+    else:
+        header = (
+            "请以 deep research 对话助手的身份回答用户。\n"
+            "当信息具有时效性或存在不确定性时，必须主动联网搜索。\n"
+            "重要主张优先采用多来源交叉验证。\n"
+            "直接输出给用户的最终答案。\n\n"
+        )
+        history_block = f"会话上下文：\n{compacted_history}\n\n"
+
     return (
-        "请以 deep research 对话助手的身份回答用户。\n"
-        "当信息具有时效性或存在不确定性时，必须主动联网搜索。\n"
-        "重要主张优先采用多来源交叉验证。\n"
-        "直接输出给用户的最终答案。\n\n"
-        f"会话上下文：\n{render_history(turns, program.session_window)}\n\n"
-        f"研究简报：\n{plan}\n\n"
+        header
+        + 
+        f"{history_block}"
+        f"研究简报摘要：\n{compacted_plan}\n\n"
         f"用户问题：\n{question}\n"
     )
 
 
 def build_critique_prompt(program: ResearchProgram, question: str, answer: str) -> str:
     rules = "\n".join(f"- {item}" for item in program.critique_rules)
+    compacted_answer = _compact_text(answer, CRITIQUE_ANSWER_CHAR_BUDGET)
     return (
         "请严格批判这份答案。\n"
         "重点关注研究质量，而不是只看文风。\n\n"
         f"批判检查清单：\n{rules}\n\n"
         f"问题：\n{question}\n\n"
-        f"答案：\n{answer}\n"
+        f"答案：\n{compacted_answer}\n"
     )
 
 
@@ -90,21 +162,40 @@ def run_research_turn(
     plan = client.text(
         system_prompt=system_prompt,
         user_prompt=plan_prompt,
-        max_tokens=2400,
+        max_tokens=PLAN_MAX_TOKENS,
     )
     answer_prompt = build_answer_prompt(program, question, history, plan)
     emit("正在进行联网研究...")
-    answer_result = client.web_research(
-        system_prompt=system_prompt,
-        user_prompt=answer_prompt,
-        max_tokens=8192,
-    )
+    try:
+        answer_result = client.web_research(
+            system_prompt=system_prompt,
+            user_prompt=answer_prompt,
+            max_tokens=WEB_RESEARCH_MAX_TOKENS,
+        )
+    except RuntimeError as exc:
+        if not _looks_like_context_limit_error(str(exc)):
+            raise
+        emit("检测到上下文过长，正在压缩研究简报后重试...")
+        answer_prompt = build_answer_prompt(program, question, [], plan, compact_mode=True)
+        answer_result = client.web_research(
+            system_prompt=system_prompt,
+            user_prompt=answer_prompt,
+            max_tokens=WEB_RESEARCH_MAX_TOKENS,
+        )
+        answer_result.trace = [
+            *answer_result.trace,
+            {
+                "runtime_retry": "context_limit_compaction",
+                "plan_char_budget": ANSWER_PROMPT_RETRY_CHAR_BUDGET,
+                "history_included": False,
+            },
+        ]
     critique_prompt = build_critique_prompt(program, question, answer_result.content)
     emit("正在审查答案质量...")
     critique = client.text(
         system_prompt=system_prompt,
         user_prompt=critique_prompt,
-        max_tokens=2400,
+        max_tokens=CRITIQUE_MAX_TOKENS,
     )
     run = ResearchRun(
         question=question,
