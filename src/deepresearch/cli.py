@@ -29,12 +29,12 @@ def add_runtime_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--model",
         default=None,
-        help="Model name. Defaults to KIMI_MODEL / MOONSHOT_MODEL / kimi-k2.5.",
+        help="模型名称。默认读取 KIMI_MODEL / MOONSHOT_MODEL / kimi-k2.5。",
     )
     parser.add_argument(
         "--base-url",
         default=None,
-        help="API base URL. Defaults to KIMI_BASE_URL / MOONSHOT_BASE_URL / https://api.moonshot.cn/v1.",
+        help="API 基础地址。默认读取 KIMI_BASE_URL / MOONSHOT_BASE_URL / https://api.moonshot.cn/v1。",
     )
 
 
@@ -44,24 +44,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    setup_parser = subparsers.add_parser("setup", help="Initialize git and create an autoresearch branch.")
-    setup_parser.add_argument("--tag", default=None, help="Branch tag. Defaults to today's date, e.g. apr10.")
+    setup_parser = subparsers.add_parser("setup", help="初始化 git 并创建 autoresearch 分支。")
+    setup_parser.add_argument("--tag", default=None, help="分支标签。默认使用当天日期，例如 apr10。")
     setup_parser.add_argument("--branch-prefix", default="autoresearch")
-    setup_parser.add_argument("--remote-url", default=None, help="Optional GitHub remote URL to add as origin.")
+    setup_parser.add_argument("--remote-url", default=None, help="可选的 GitHub 远端地址，会作为 origin 添加。")
 
-    chat_parser = subparsers.add_parser("chat", help="Run one deep research chat turn.")
-    chat_parser.add_argument("question", help="Question to research.")
-    chat_parser.add_argument("--session", default="default", help="Session name for conversation memory.")
-    chat_parser.add_argument("--fresh", action="store_true", help="Ignore saved session history.")
+    chat_parser = subparsers.add_parser("chat", help="运行一轮 deep research 对话。")
+    chat_parser.add_argument("question", help="要调研的问题。")
+    chat_parser.add_argument("--session", default="default", help="用于保存会话记忆的 session 名称。")
+    chat_parser.add_argument("--fresh", action="store_true", help="忽略已保存的会话历史。")
     chat_parser.add_argument("--artifacts-dir", default="artifacts")
     add_runtime_args(chat_parser)
 
-    bench_parser = subparsers.add_parser("benchmark", help="Run the fixed benchmark suite on the current program.")
+    bench_parser = subparsers.add_parser("benchmark", help="在当前 program 上运行固定 benchmark 题集。")
     bench_parser.add_argument("--benchmark-file", default="benchmarks/default.jsonl")
     bench_parser.add_argument("--artifacts-dir", default="artifacts")
     add_runtime_args(bench_parser)
 
-    iterate_parser = subparsers.add_parser("iterate", help="Run the autoresearch loop.")
+    iterate_parser = subparsers.add_parser("iterate", help="运行 autoresearch 自迭代循环。")
     iterate_parser.add_argument("--benchmark-file", default="benchmarks/default.jsonl")
     iterate_parser.add_argument("--artifacts-dir", default="artifacts")
     iterate_parser.add_argument("--rounds", type=int, default=3)
@@ -69,21 +69,21 @@ def build_parser() -> argparse.ArgumentParser:
     iterate_parser.add_argument("--push-on-keep", action="store_true")
     add_runtime_args(iterate_parser)
 
-    restore_parser = subparsers.add_parser("restore", help="Reset git to the last kept commit.")
-    restore_parser.add_argument("--commit", default=None, help="Restore to a specific commit instead of the last keep.")
+    restore_parser = subparsers.add_parser("restore", help="将 git 恢复到最近一次保留的 commit。")
+    restore_parser.add_argument("--commit", default=None, help="恢复到指定 commit，而不是最近一次 keep。")
 
-    push_parser = subparsers.add_parser("push", help="Push the current branch to origin.")
+    push_parser = subparsers.add_parser("push", help="把当前分支推送到 origin。")
     push_parser.add_argument("--remote", default="origin")
 
-    status_parser = subparsers.add_parser("status", help="Show git and results status.")
+    status_parser = subparsers.add_parser("status", help="显示 git 状态和实验结果状态。")
     status_parser.add_argument("--results-file", default="results.tsv")
 
-    visualize_parser = subparsers.add_parser("visualize", help="Build a local HTML dashboard for benchmark and iteration results.")
+    visualize_parser = subparsers.add_parser("visualize", help="生成本地 HTML 看板，展示 benchmark 和迭代结果。")
     visualize_parser.add_argument("--results-file", default="results.tsv")
     visualize_parser.add_argument("--benchmark-file", default="benchmarks/default.jsonl")
     visualize_parser.add_argument("--artifacts-dir", default="artifacts")
     visualize_parser.add_argument("--output", default="artifacts/dashboard.html")
-    visualize_parser.add_argument("--open", action="store_true", dest="open_browser", help="Open the generated dashboard in the default browser.")
+    visualize_parser.add_argument("--open", action="store_true", dest="open_browser", help="生成后在默认浏览器中打开看板。")
 
     return parser
 
@@ -139,7 +139,7 @@ def setup_repo(tag: str | None, branch_prefix: str, remote_url: str | None) -> N
 
     branch = f"{branch_prefix}/{tag or default_tag()}"
     if repo.branch_exists(branch):
-        raise RuntimeError(f"Branch already exists: {branch}")
+        raise RuntimeError(f"分支已存在：{branch}")
     repo.ensure_clean_tracked_files()
     repo.create_branch(branch)
     print(f"Initialized git branch: {branch}")

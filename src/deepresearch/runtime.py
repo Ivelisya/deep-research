@@ -12,23 +12,25 @@ from .kimi_client import KimiClient
 def render_history(turns: list[ChatTurn], window: int) -> str:
     recent_turns = turns[-window:] if window > 0 else turns
     if not recent_turns:
-        return "No prior conversation context."
+        return "没有历史会话上下文。"
     lines = []
     for turn in recent_turns:
-        lines.append(f"{turn.role.upper()}: {turn.content}")
+        role_map = {"user": "用户", "assistant": "助手", "system": "系统"}
+        label = role_map.get(turn.role.lower(), turn.role.upper())
+        lines.append(f"{label}: {turn.content}")
     return "\n\n".join(lines)
 
 
 def build_system_prompt(program: ResearchProgram) -> str:
     sections = [
-        f"Mission: {program.system_overview}",
-        "Planning Rules:",
+        f"使命：{program.system_overview}",
+        "规划规则：",
         *[f"- {item}" for item in program.planning_rules],
-        "Search Rules:",
+        "搜索规则：",
         *[f"- {item}" for item in program.search_rules],
-        "Synthesis Rules:",
+        "综合规则：",
         *[f"- {item}" for item in program.synthesis_rules],
-        "Answer Requirements:",
+        "回答要求：",
         *[f"- {item}" for item in program.answer_requirements],
     ]
     return "\n".join(sections)
@@ -36,38 +38,38 @@ def build_system_prompt(program: ResearchProgram) -> str:
 
 def build_plan_prompt(program: ResearchProgram, question: str, turns: list[ChatTurn]) -> str:
     return (
-        "Create a research brief for the next answer.\n\n"
-        f"Conversation context:\n{render_history(turns, program.session_window)}\n\n"
-        f"User question:\n{question}\n\n"
-        "Output sections:\n"
-        "1. Core question\n"
-        "2. Sub-questions\n"
-        "3. Claims that require verification\n"
-        "4. Time range that matters\n"
-        "5. Proposed answer structure\n"
+        "请为下一次回答先生成一份研究简报。\n\n"
+        f"会话上下文：\n{render_history(turns, program.session_window)}\n\n"
+        f"用户问题：\n{question}\n\n"
+        "输出部分：\n"
+        "1. 核心问题\n"
+        "2. 子问题\n"
+        "3. 需要核验的关键主张\n"
+        "4. 相关时间范围\n"
+        "5. 建议的回答结构\n"
     )
 
 
 def build_answer_prompt(program: ResearchProgram, question: str, turns: list[ChatTurn], plan: str) -> str:
     return (
-        "Answer the user as a deep research chat assistant.\n"
-        "Use web search whenever current or uncertain information matters.\n"
-        "Prefer multiple sources when the claim is important.\n"
-        "Write the final answer directly for the user.\n\n"
-        f"Conversation context:\n{render_history(turns, program.session_window)}\n\n"
-        f"Research brief:\n{plan}\n\n"
-        f"User question:\n{question}\n"
+        "请以 deep research 对话助手的身份回答用户。\n"
+        "当信息具有时效性或存在不确定性时，必须主动联网搜索。\n"
+        "重要主张优先采用多来源交叉验证。\n"
+        "直接输出给用户的最终答案。\n\n"
+        f"会话上下文：\n{render_history(turns, program.session_window)}\n\n"
+        f"研究简报：\n{plan}\n\n"
+        f"用户问题：\n{question}\n"
     )
 
 
 def build_critique_prompt(program: ResearchProgram, question: str, answer: str) -> str:
     rules = "\n".join(f"- {item}" for item in program.critique_rules)
     return (
-        "Critique the answer strictly.\n"
-        "Focus on research quality, not style alone.\n\n"
-        f"Critique checklist:\n{rules}\n\n"
-        f"Question:\n{question}\n\n"
-        f"Answer:\n{answer}\n"
+        "请严格批判这份答案。\n"
+        "重点关注研究质量，而不是只看文风。\n\n"
+        f"批判检查清单：\n{rules}\n\n"
+        f"问题：\n{question}\n\n"
+        f"答案：\n{answer}\n"
     )
 
 
@@ -84,21 +86,21 @@ def run_research_turn(
     emit = progress_callback or (lambda _message: None)
     system_prompt = build_system_prompt(program)
     plan_prompt = build_plan_prompt(program, question, history)
-    emit("Planning research brief...")
+    emit("正在生成研究简报...")
     plan = client.text(
         system_prompt=system_prompt,
         user_prompt=plan_prompt,
         max_tokens=2400,
     )
     answer_prompt = build_answer_prompt(program, question, history, plan)
-    emit("Running web research...")
+    emit("正在进行联网研究...")
     answer_result = client.web_research(
         system_prompt=system_prompt,
         user_prompt=answer_prompt,
         max_tokens=8192,
     )
     critique_prompt = build_critique_prompt(program, question, answer_result.content)
-    emit("Reviewing answer quality...")
+    emit("正在审查答案质量...")
     critique = client.text(
         system_prompt=system_prompt,
         user_prompt=critique_prompt,
@@ -119,9 +121,9 @@ def run_research_turn(
         },
     )
     if output_dir is not None:
-        emit(f"Saving artifacts to {output_dir}...")
+        emit(f"正在保存产物到 {output_dir} ...")
         save_research_run(run, output_dir)
-    emit("Finished.")
+    emit("已完成。")
     return run
 
 

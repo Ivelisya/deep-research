@@ -68,24 +68,24 @@ def propose_mutation(
     recent_rows: list[dict[str, str]],
 ) -> MutationProposal:
     system_prompt = (
-        "You are designing the next experiment for an autoresearch-style deep research chat. "
-        "You may edit the program only. "
-        "Make one focused change that is likely to improve benchmark score. "
-        "Keep the program concise."
+        "你正在为一个 autoresearch 风格的 deep research 对话系统设计下一轮实验。"
+        "你只允许修改 program。"
+        "请做一个最有可能提升 benchmark 分数的聚焦改动。"
+        "保持 program 简洁。"
     )
     user_prompt = (
-        "Return JSON only with keys: description, program.\n\n"
-        f"Current program:\n{json.dumps(program.to_dict(), ensure_ascii=False, indent=2)}\n\n"
-        f"Latest benchmark summary:\n{json.dumps(summary.to_dict(), ensure_ascii=False, indent=2)}\n\n"
-        f"Recent results:\n{json.dumps(recent_rows[-8:], ensure_ascii=False, indent=2)}\n\n"
-        "The program object must preserve the same schema as the current program. "
-        "Make exactly one focused experiment."
+        "只返回 JSON，字段必须是：description, program。\n\n"
+        f"当前 program：\n{json.dumps(program.to_dict(), ensure_ascii=False, indent=2)}\n\n"
+        f"最新 benchmark 摘要：\n{json.dumps(summary.to_dict(), ensure_ascii=False, indent=2)}\n\n"
+        f"最近实验结果：\n{json.dumps(recent_rows[-8:], ensure_ascii=False, indent=2)}\n\n"
+        "program 对象必须保持与当前 program 相同的 schema。"
+        "本次只能做一个聚焦实验。"
     )
     payload = client.json_object(system_prompt=system_prompt, user_prompt=user_prompt)
     if "program" not in payload:
-        raise RuntimeError("Mutation proposal did not include a program object.")
+        raise RuntimeError("变异提案中没有包含 program 对象。")
     return MutationProposal(
-        description=str(payload.get("description", "focused prompt update")),
+        description=str(payload.get("description", "聚焦提示词更新")),
         program=ResearchProgram(**payload["program"]),
     )
 
@@ -135,15 +135,15 @@ def run_autoresearch_loop(
     emit = progress_callback or (lambda _message: None)
     repo = GitRepo(repo_root)
     if not repo.is_repo():
-        raise RuntimeError("Not a git repository. Run the setup command first.")
+        raise RuntimeError("当前目录不是 git 仓库。请先运行 setup 命令。")
     if not repo.has_commits():
-        raise RuntimeError("Git repository has no commits yet. Run the setup command first.")
+        raise RuntimeError("当前 git 仓库还没有提交记录。请先运行 setup 命令。")
     repo.ensure_clean_tracked_files()
 
     ensure_results_tsv(results_path)
     current_program = load_program(program_path)
     baseline_dir = artifacts_root / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-baseline"
-    emit("Running baseline benchmark...")
+    emit("正在运行 baseline benchmark...")
     best_summary, _ = run_benchmark(
         client,
         program=current_program,
@@ -166,7 +166,7 @@ def run_autoresearch_loop(
     while forever or (rounds is not None and iteration < rounds):
         iteration += 1
         base_commit = repo.current_commit(short=True)
-        emit(f"Starting round {iteration} from commit {base_commit}.")
+        emit(f"正在从 commit {base_commit} 开始第 {iteration} 轮。")
         current_program = load_program(program_path)
         recent_rows = read_results(results_path)
         proposal = propose_mutation(
@@ -175,14 +175,14 @@ def run_autoresearch_loop(
             summary=best_summary,
             recent_rows=recent_rows,
         )
-        emit(f"Proposed mutation: {proposal.description}")
+        emit(f"本轮提议改动：{proposal.description}")
 
         round_tag = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-round-{iteration:04d}"
         round_dir = artifacts_root / round_tag
         write_mutation_artifact(round_dir, proposal, base_commit)
         save_program(proposal.program, program_path)
         candidate_commit = repo.commit_paths(["program.md"], f"experiment: {proposal.description}")
-        emit(f"Created candidate commit {candidate_commit}. Running benchmark...")
+        emit(f"已创建候选 commit {candidate_commit}，正在运行 benchmark...")
 
         try:
             summary, _ = run_benchmark(
@@ -201,7 +201,7 @@ def run_autoresearch_loop(
                 status="crash",
                 description=proposal.description,
             )
-            emit(f"Round {iteration} crashed. Reset back to {base_commit}.")
+            emit(f"第 {iteration} 轮发生崩溃，已回滚到 {base_commit}。")
             continue
 
         if summary.overall_score > best_summary.overall_score:
@@ -214,14 +214,14 @@ def run_autoresearch_loop(
                 description=proposal.description,
             )
             emit(
-                f"Round {iteration} kept. score={summary.overall_score:.4f} "
-                f"(best={best_summary.overall_score:.4f})"
+                f"第 {iteration} 轮已保留。score={summary.overall_score:.4f} "
+                f"(当前最佳={best_summary.overall_score:.4f})"
             )
             if push_on_keep:
                 if not repo.has_remote():
-                    raise RuntimeError("push_on_keep requested, but no git remote named origin exists.")
+                    raise RuntimeError("启用了 push_on_keep，但当前不存在名为 origin 的 git remote。")
                 repo.push_current()
-                emit("Pushed kept commit to origin.")
+                emit("已将保留版本推送到 origin。")
         else:
             append_result(
                 results_path,
@@ -232,8 +232,8 @@ def run_autoresearch_loop(
             )
             repo.reset_hard(base_commit)
             emit(
-                f"Round {iteration} discarded. score={summary.overall_score:.4f} "
-                f"(best={best_summary.overall_score:.4f}). Reset back to {base_commit}."
+                f"第 {iteration} 轮已丢弃。score={summary.overall_score:.4f} "
+                f"(当前最佳={best_summary.overall_score:.4f})。已回滚到 {base_commit}。"
             )
 
     return best_summary

@@ -51,24 +51,24 @@ def judge_case(
     trace: list[dict[str, object]],
 ) -> CaseScore:
     system_prompt = (
-        "You are a strict evaluator for a deep research chat benchmark. "
-        "You must score research quality, not charm. "
-        "Return JSON only."
+        "你是一个严格的 deep research 对话 benchmark 评审器。"
+        "你必须评估研究质量，而不是文采或讨好感。"
+        "只返回 JSON。"
     )
     user_prompt = (
-        "Evaluate the following benchmark answer.\n\n"
-        f"Program benchmark guidance:\n{json.dumps(program.benchmark_rules, ensure_ascii=False)}\n\n"
-        f"Case id: {case.id}\n"
-        f"Question: {case.question}\n"
-        f"Evaluation focus: {case.evaluation_focus}\n"
-        f"Requires recency: {case.requires_recency}\n"
-        f"Requires citations: {case.requires_citations}\n\n"
-        f"Answer:\n{answer}\n\n"
-        f"Self critique:\n{critique}\n\n"
-        f"Tool trace summary:\n{json.dumps(trace, ensure_ascii=False)}\n\n"
-        "Return JSON with keys: "
+        "请评估下面这份 benchmark 回答。\n\n"
+        f"程序的 benchmark 指导原则：\n{json.dumps(program.benchmark_rules, ensure_ascii=False)}\n\n"
+        f"案例 ID：{case.id}\n"
+        f"问题：{case.question}\n"
+        f"评估重点：{case.evaluation_focus}\n"
+        f"是否要求时效性：{case.requires_recency}\n"
+        f"是否要求引用：{case.requires_citations}\n\n"
+        f"答案：\n{answer}\n\n"
+        f"自我批判：\n{critique}\n\n"
+        f"工具调用轨迹摘要：\n{json.dumps(trace, ensure_ascii=False)}\n\n"
+        "请返回 JSON，对以下字段打分："
         "accuracy, completeness, citation_quality, recency_handling, clarity, "
-        "uncertainty_handling, overall_score, short_reason."
+        "uncertainty_handling, overall_score, short_reason。"
     )
     payload = client.json_object(system_prompt=system_prompt, user_prompt=user_prompt)
 
@@ -135,12 +135,12 @@ def run_benchmark(
     output_dir.mkdir(parents=True, exist_ok=True)
     emit = progress_callback or (lambda _message: None)
     cases = load_benchmark_cases(benchmark_path)
-    emit(f"Loaded {len(cases)} benchmark cases from {benchmark_path}.")
+    emit(f"已从 {benchmark_path} 载入 {len(cases)} 个 benchmark 案例。")
     reports: list[CaseReport] = []
 
     for index, case in enumerate(cases, start=1):
         case_dir = output_dir / f"{index:02d}-{case.id}"
-        emit(f"Running case {index}/{len(cases)}: {case.id}")
+        emit(f"正在运行案例 {index}/{len(cases)}：{case.id}")
         run = run_research_turn(
             client,
             program=program,
@@ -169,7 +169,7 @@ def run_benchmark(
         )
 
     summary = summarize_reports(reports)
-    emit(f"Benchmark finished. overall_score={summary.overall_score:.4f}")
+    emit(f"Benchmark 完成。overall_score={summary.overall_score:.4f}")
     (output_dir / "summary.json").write_text(
         json.dumps(summary.to_dict(), ensure_ascii=False, indent=2),
         encoding="utf-8",

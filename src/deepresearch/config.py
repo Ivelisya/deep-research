@@ -8,8 +8,8 @@ from typing import Any
 class ResearchProgram:
     name: str = "baseline"
     system_overview: str = (
-        "You are an autonomous deep research chat agent. "
-        "You plan, search, compare, and answer carefully."
+        "你是一个自治的 deep research 对话智能体。"
+        "你会先规划，再搜索、比较，最后谨慎作答。"
     )
     planning_rules: list[str] = field(default_factory=list)
     search_rules: list[str] = field(default_factory=list)

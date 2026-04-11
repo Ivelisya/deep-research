@@ -52,7 +52,7 @@ def _score_history_svg(rows: list[dict[str, str]]) -> str:
     points = [_safe_float(row.get("overall_score")) for row in rows]
     values = [value for value in points if value is not None]
     if not values:
-        return '<div class="empty-state">No experiment results yet. Run <code>iterate --rounds 1</code> to populate the history.</div>'
+        return '<div class="empty-state">目前还没有实验结果。先运行 <code>iterate --rounds 1</code> 来生成历史记录。</div>'
 
     width = 980
     height = 320
@@ -105,7 +105,7 @@ def _score_history_svg(rows: list[dict[str, str]]) -> str:
         x_labels.append(f'<text x="{x:.1f}" y="{height - 10}">#{index + 1}</text>')
 
     return f"""
-<svg viewBox="0 0 {width} {height}" class="score-chart" role="img" aria-label="Overall score history">
+<svg viewBox="0 0 {width} {height}" class="score-chart" role="img" aria-label="分数历史">
   <g class="chart-grid">
     {''.join(grid_lines)}
   </g>
@@ -123,7 +123,7 @@ def _score_history_svg(rows: list[dict[str, str]]) -> str:
 
 def _case_score_bars(reports: list[dict[str, Any]]) -> str:
     if not reports:
-        return '<div class="empty-state">No case-level scores available yet.</div>'
+        return '<div class="empty-state">目前还没有案例级别分数。</div>'
 
     bars = []
     for report in reports:
@@ -241,17 +241,18 @@ def _collect_sessions(sessions_dir: Path) -> list[dict[str, Any]]:
 
 def _render_session_preview(session: dict[str, Any] | None) -> str:
     if not session:
-        return '<div class="empty-state">No saved session history yet.</div>'
+        return '<div class="empty-state">目前还没有保存的会话历史。</div>'
 
     turns = session.get("turns", [])
     cards = []
     for turn in turns[-6:]:
         role = str(turn.get("role", "unknown"))
         content = str(turn.get("content", ""))
+        role_label = {"user": "用户", "assistant": "助手", "system": "系统"}.get(role, role.upper())
         cards.append(
             f"""
             <article class="turn-card {html.escape(role)}">
-              <div class="turn-role">{html.escape(role.upper())}</div>
+              <div class="turn-role">{html.escape(role_label)}</div>
               <div class="turn-content">{html.escape(content[:800])}</div>
             </article>
             """
@@ -268,7 +269,7 @@ def _render_program_snapshot(program_path: Path) -> str:
 
 def _render_prompt_bundle(prompt_run: dict[str, Any] | None) -> str:
     if not prompt_run:
-        return '<div class="empty-state">No prompt bundle captured yet. Run <code>chat</code> or <code>benchmark</code> after the latest changes.</div>'
+        return '<div class="empty-state">目前还没有采集到 prompt 组合。请在最新改动后运行 <code>chat</code> 或 <code>benchmark</code>。</div>'
 
     sections = []
     prompts = prompt_run.get("prompts", {})
@@ -286,7 +287,7 @@ def _render_prompt_bundle(prompt_run: dict[str, Any] | None) -> str:
             """
         )
     if not sections:
-        return '<div class="empty-state">Prompt files were not found in the latest run.</div>'
+        return '<div class="empty-state">最近一次运行中没有找到 prompt 文件。</div>'
     return "\n".join(sections)
 
 
@@ -326,14 +327,14 @@ def build_dashboard(
     repo_commit = repo.current_commit(short=True) if repo.is_repo() and repo.has_commits() else "-"
 
     cards = [
-        ("Experiments Logged", str(len(rows))),
-        ("Best Iteration Score", f"{best_score:.4f}" if best_score is not None else "-"),
-        ("Latest Iteration Score", f"{latest_score:.4f}" if latest_score is not None else "-"),
-        ("Iteration Delta", _fmt_delta(latest_score, previous_score)),
-        ("Latest Benchmark Score", f"{latest_run_score:.4f}" if latest_run_score is not None else "-"),
-        ("Benchmark Delta", _fmt_delta(latest_run_score, previous_run_score)),
-        ("Keep / Discard / Crash", f"{keep_count} / {discard_count} / {crash_count}"),
-        ("Benchmark Cases", str(len(cases))),
+        ("已记录实验数", str(len(rows))),
+        ("最佳迭代分数", f"{best_score:.4f}" if best_score is not None else "-"),
+        ("最新迭代分数", f"{latest_score:.4f}" if latest_score is not None else "-"),
+        ("迭代分数变化", _fmt_delta(latest_score, previous_score)),
+        ("最新 Benchmark 分数", f"{latest_run_score:.4f}" if latest_run_score is not None else "-"),
+        ("Benchmark 分数变化", _fmt_delta(latest_run_score, previous_run_score)),
+        ("保留 / 丢弃 / 崩溃", f"{keep_count} / {discard_count} / {crash_count}"),
+        ("Benchmark 案例数", str(len(cases))),
     ]
 
     card_html = "\n".join(
@@ -368,7 +369,7 @@ def build_dashboard(
         </tr>
         """
         for index, row in enumerate(rows, start=1)
-    ) or '<tr><td colspan="5" class="empty-cell">No results.tsv rows yet. Run <code>iterate --rounds 1</code>.</td></tr>'
+    ) or '<tr><td colspan="5" class="empty-cell">目前 results.tsv 还没有记录。请先运行 <code>iterate --rounds 1</code>。</td></tr>'
 
     latest_case_rows = ""
     if latest_run:
@@ -387,18 +388,18 @@ def build_dashboard(
             </tr>
             """
     else:
-        latest_case_rows = '<tr><td colspan="6" class="empty-cell">No benchmark reports available yet.</td></tr>'
+        latest_case_rows = '<tr><td colspan="6" class="empty-cell">目前还没有 benchmark 报告。</td></tr>'
 
     proposal_cards = "\n".join(
         f"""
         <article class="proposal-card">
           <div class="proposal-name">{html.escape(item['name'])}</div>
-          <div class="proposal-meta">base_commit={html.escape(str(item['payload'].get('base_commit', '-')))}</div>
+          <div class="proposal-meta">基线提交={html.escape(str(item['payload'].get('base_commit', '-')))}</div>
           <div class="proposal-desc">{html.escape(str(item['payload'].get('description', '-')))}</div>
         </article>
         """
         for item in proposals[:8]
-    ) or '<div class="empty-state">No mutation proposals yet. Run <code>iterate</code> to generate them.</div>'
+    ) or '<div class="empty-state">目前还没有变异提案。请先运行 <code>iterate</code> 来生成。</div>'
 
     recent_run_cards = "\n".join(
         f"""
@@ -406,11 +407,11 @@ def build_dashboard(
           <div class="run-title">{html.escape(item['name'])}</div>
           <div class="run-score">{(_safe_float(item['summary'].get('overall_score')) or 0.0):.4f}</div>
           <div class="run-meta">{html.escape(item['updated_at'].strftime('%Y-%m-%d %H:%M:%S'))}</div>
-          <div class="run-meta">cases={html.escape(str(item['summary'].get('case_count', '-')))}</div>
+          <div class="run-meta">案例数={html.escape(str(item['summary'].get('case_count', '-')))}</div>
         </article>
         """
         for item in benchmark_runs[:8]
-    ) or '<div class="empty-state">No benchmark summaries found under artifacts/.</div>'
+    ) or '<div class="empty-state">在 artifacts/ 下还没有找到 benchmark 摘要。</div>'
 
     latest_prompt_run = prompt_runs[0] if prompt_runs else None
     latest_session = sessions[0] if sessions else None
@@ -424,17 +425,17 @@ def build_dashboard(
     answer_preview_html = (
         f"<pre>{html.escape(latest_answer_preview[:4000])}</pre>"
         if latest_answer_preview
-        else '<div class="empty-state">No recent answer preview available yet.</div>'
+        else '<div class="empty-state">目前还没有最近一次回答预览。</div>'
     )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(
         f"""<!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Deep Research Lab Dashboard</title>
+  <title>Deep Research 实验看板</title>
   <style>
     :root {{
       --bg: #f6f1e7;
@@ -810,24 +811,24 @@ def build_dashboard(
 <body>
   <main class="page">
     <section class="hero">
-      <div class="section-kicker">Deep Research Lab</div>
-      <h1>Autoresearch Visual Dashboard</h1>
-      <p>This dashboard makes the loop visible: the fixed benchmark, the editable <code>program.md</code>, the keep-or-discard decisions, the latest prompt bundle, and the score changes after each iteration. If you want to see autoresearch's edge, this is the evidence trail.</p>
+      <div class="section-kicker">Deep Research 实验室</div>
+      <h1>Autoresearch 可视化看板</h1>
+      <p>这个看板会把整个循环直接展示出来：固定 benchmark、可编辑的 <code>program.md</code>、每轮保留或回滚的决策、最近一次真实 prompt 组合，以及每轮迭代后的分数变化。如果你想看到 autoresearch 的价值，这里就是证据链。</p>
       <div class="hero-grid">
         <article class="hero-card">
-          <div class="hero-label">Branch</div>
+          <div class="hero-label">分支</div>
           <div class="hero-value">{html.escape(repo_branch)}</div>
         </article>
         <article class="hero-card">
-          <div class="hero-label">Commit</div>
+          <div class="hero-label">提交</div>
           <div class="hero-value">{html.escape(repo_commit)}</div>
         </article>
         <article class="hero-card">
-          <div class="hero-label">Backend</div>
+          <div class="hero-label">后端</div>
           <div class="hero-value">{html.escape(runtime.backend)}</div>
         </article>
         <article class="hero-card">
-          <div class="hero-label">Model</div>
+          <div class="hero-label">模型</div>
           <div class="hero-value">{html.escape(runtime.model)}</div>
         </article>
       </div>
@@ -835,10 +836,10 @@ def build_dashboard(
     <section>
       <div class="section-head">
         <div>
-          <div class="section-kicker">Scoreboard</div>
-          <h2>What Improved</h2>
+          <div class="section-kicker">分数面板</div>
+          <h2>这次提升了什么</h2>
         </div>
-        <p>Run <code>iterate --rounds 1</code> and refresh this page to immediately compare before-vs-after scores.</p>
+        <p>运行 <code>iterate --rounds 1</code> 后刷新页面，就能立刻看到改进前后的分数对比。</p>
       </div>
       <div class="metrics">
         {card_html}
@@ -848,35 +849,35 @@ def build_dashboard(
     <section>
       <div class="section-head">
         <div>
-          <div class="section-kicker">Why Autoresearch</div>
-          <h2>Why This Loop Is Useful</h2>
+          <div class="section-kicker">Autoresearch 的价值</div>
+          <h2>为什么这个循环有用</h2>
         </div>
       </div>
       <div class="loop-grid">
         <article class="loop-step">
           <div class="step-number">01</div>
-          <h3>Fixed Evaluation</h3>
-          <p>Every candidate strategy faces the same benchmark set, so score changes mean something measurable.</p>
+          <h3>固定评测</h3>
+          <p>每个候选策略都面对同一套 benchmark，因此分数变化是可比较、可衡量的。</p>
         </article>
         <article class="loop-step">
           <div class="step-number">02</div>
-          <h3>Single Editable Target</h3>
-          <p>The project mainly iterates on <code>program.md</code>, which keeps experimentation focused and understandable.</p>
+          <h3>单一优化对象</h3>
+          <p>项目主要迭代的是 <code>program.md</code>，这让实验目标足够聚焦，也更容易理解。</p>
         </article>
         <article class="loop-step">
           <div class="step-number">03</div>
-          <h3>Keep or Roll Back</h3>
-          <p>When a change does not beat the current best score, the repo resets back. This protects quality instead of accumulating prompt bloat.</p>
+          <h3>保留或回滚</h3>
+          <p>如果改动没有超过当前最佳分数，仓库就会回滚。这能防止 prompt 一路膨胀、质量却越来越差。</p>
         </article>
         <article class="loop-step">
           <div class="step-number">04</div>
-          <h3>Artifact Trail</h3>
-          <p>Each run leaves prompts, answers, critiques, per-case scores, and mutation proposals, so you can audit what really happened.</p>
+          <h3>产物留痕</h3>
+          <p>每次运行都会留下 prompt、回答、批判、逐题分数和 mutation 提案，你可以回溯到底发生了什么。</p>
         </article>
         <article class="loop-step">
           <div class="step-number">05</div>
-          <h3>Visible Delta</h3>
-          <p>You can compare baseline vs later iterations and see whether the system actually got better at recency, citations, and uncertainty handling.</p>
+          <h3>可见的增量</h3>
+          <p>你可以对比 baseline 和后续版本，直接看到系统是否真的在时效性、引用和不确定性处理上变强了。</p>
         </article>
       </div>
     </section>
@@ -884,10 +885,10 @@ def build_dashboard(
     <section>
       <div class="section-head">
         <div>
-          <div class="section-kicker">Iteration Scores</div>
-          <h2>Score History</h2>
+          <div class="section-kicker">迭代分数</div>
+          <h2>分数历史</h2>
         </div>
-        <p>Source: <code>{html.escape(str(results_path))}</code></p>
+        <p>数据来源：<code>{html.escape(str(results_path))}</code></p>
       </div>
       <div class="panel">
         {_score_history_svg(rows)}
@@ -898,20 +899,20 @@ def build_dashboard(
       <div>
         <div class="section-head">
           <div>
-            <div class="section-kicker">Decisions</div>
-            <h2>Iteration Timeline</h2>
+            <div class="section-kicker">决策记录</div>
+            <h2>迭代时间线</h2>
           </div>
-          <p>Shows which rounds were kept, discarded, or crashed.</p>
+          <p>这里会显示每一轮是被保留、丢弃还是发生崩溃。</p>
         </div>
         <div class="panel">
           <table>
             <thead>
               <tr>
                 <th>#</th>
-                <th>Status</th>
-                <th>Commit</th>
-                <th>Overall Score</th>
-                <th>Description</th>
+                <th>状态</th>
+                <th>提交</th>
+                <th>总分</th>
+                <th>说明</th>
               </tr>
             </thead>
             <tbody>
@@ -923,8 +924,8 @@ def build_dashboard(
       <div>
         <div class="section-head">
           <div>
-            <div class="section-kicker">Mutation Proposals</div>
-            <h2>Recent Prompt Changes</h2>
+            <div class="section-kicker">变异提案</div>
+            <h2>最近的提示词改动</h2>
           </div>
         </div>
         <div class="proposal-grid">
@@ -936,10 +937,10 @@ def build_dashboard(
     <section>
       <div class="section-head">
         <div>
-          <div class="section-kicker">Latest Benchmark</div>
-          <h2>Per-Case Scores</h2>
+          <div class="section-kicker">最新 Benchmark</div>
+          <h2>逐题分数</h2>
         </div>
-        <p>Latest benchmark run: <code>{html.escape(latest_run['name']) if latest_run else '-'}</code></p>
+        <p>最近一次 benchmark 运行：<code>{html.escape(latest_run['name']) if latest_run else '-'}</code></p>
       </div>
       <div class="case-bars">
         {_case_score_bars(latest_run['reports'] if latest_run else [])}
@@ -948,12 +949,12 @@ def build_dashboard(
         <table>
           <thead>
             <tr>
-              <th>Case</th>
+              <th>案例</th>
               <th>Overall</th>
               <th>Citation</th>
               <th>Recency</th>
-              <th>Reason</th>
-              <th>Flags</th>
+              <th>原因</th>
+              <th>标记</th>
             </tr>
           </thead>
           <tbody>
@@ -966,10 +967,10 @@ def build_dashboard(
     <section>
       <div class="section-head">
         <div>
-          <div class="section-kicker">Benchmark Runs</div>
-          <h2>Recent Summaries</h2>
+          <div class="section-kicker">Benchmark 运行</div>
+          <h2>最近摘要</h2>
         </div>
-        <p>Discovered under <code>{html.escape(str(artifacts_dir))}</code></p>
+        <p>从 <code>{html.escape(str(artifacts_dir))}</code> 中发现</p>
       </div>
       <div class="run-grid">
         {recent_run_cards}
@@ -979,10 +980,10 @@ def build_dashboard(
       <div>
         <div class="section-head">
           <div>
-            <div class="section-kicker">Optimization Target</div>
-            <h2>Current program.md</h2>
+            <div class="section-kicker">优化目标</div>
+            <h2>当前的 program.md</h2>
           </div>
-          <p>This is the strategy file autoresearch is trying to improve.</p>
+          <p>这就是 autoresearch 正在尝试优化的策略文件。</p>
         </div>
         <div class="panel">
           {program_snapshot_html}
@@ -991,10 +992,10 @@ def build_dashboard(
       <div>
         <div class="section-head">
           <div>
-            <div class="section-kicker">Prompt Bundle</div>
-            <h2>Latest Real Prompts</h2>
+            <div class="section-kicker">Prompt 组合</div>
+            <h2>最近一次真实 Prompt</h2>
           </div>
-          <p>Captured from the most recent run under <code>{html.escape(latest_prompt_run['name']) if latest_prompt_run else '-'}</code></p>
+          <p>采集自最近一次运行：<code>{html.escape(latest_prompt_run['name']) if latest_prompt_run else '-'}</code></p>
         </div>
         <div class="panel">
           {prompt_bundle_html}
@@ -1006,8 +1007,8 @@ def build_dashboard(
       <div>
         <div class="section-head">
           <div>
-            <div class="section-kicker">Latest Output</div>
-            <h2>Answer Preview</h2>
+            <div class="section-kicker">最近输出</div>
+            <h2>回答预览</h2>
           </div>
         </div>
         <div class="panel">
@@ -1017,10 +1018,10 @@ def build_dashboard(
       <div>
         <div class="section-head">
           <div>
-            <div class="section-kicker">Memory</div>
-            <h2>Latest Saved Session</h2>
+            <div class="section-kicker">记忆</div>
+            <h2>最近保存的会话</h2>
           </div>
-          <p>Session: <code>{html.escape(latest_session['name']) if latest_session else '-'}</code></p>
+          <p>会话：<code>{html.escape(latest_session['name']) if latest_session else '-'}</code></p>
         </div>
         <div class="triple-col">
           {session_preview_html}
@@ -1031,18 +1032,18 @@ def build_dashboard(
     <section>
       <div class="section-head">
         <div>
-          <div class="section-kicker">Benchmark Set</div>
-          <h2>Current Evaluation Questions</h2>
+          <div class="section-kicker">Benchmark 题集</div>
+          <h2>当前评测问题</h2>
         </div>
-        <p>{html.escape(str(len(cases)))} cases loaded from <code>{html.escape(str(benchmark_path))}</code></p>
+        <p>已从 <code>{html.escape(str(benchmark_path))}</code> 载入 {html.escape(str(len(cases)))} 个案例</p>
       </div>
       <div class="panel">
         <table>
           <thead>
             <tr>
               <th>ID</th>
-              <th>Question</th>
-              <th>Evaluation Focus</th>
+              <th>问题</th>
+              <th>评测重点</th>
             </tr>
           </thead>
           <tbody>

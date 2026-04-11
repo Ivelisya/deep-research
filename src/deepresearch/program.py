@@ -22,11 +22,11 @@ def load_program(path: Path) -> ResearchProgram:
 def render_program_markdown(program: ResearchProgram) -> str:
     pretty_json = json.dumps(program.to_dict(), ensure_ascii=False, indent=2)
     return (
-        "# Deep Research Program\n\n"
-        "This file is the editable strategy file for the autoresearch loop.\n\n"
-        "- The runtime code stays fixed.\n"
-        "- The experiment loop edits this file only.\n"
-        "- Benchmark scores decide whether a change is kept or discarded.\n\n"
+        "# Deep Research 策略文件\n\n"
+        "这个文件是 `autoresearch` 循环中唯一会被持续优化的策略文件。\n\n"
+        "- 运行时代码保持固定\n"
+        "- 实验循环只修改这个文件\n"
+        "- benchmark 分数决定改动是保留还是回滚\n\n"
         "```json\n"
         f"{pretty_json}\n"
         "```\n"
