@@ -15,6 +15,17 @@ from .program import load_program, save_program
 
 
 RESULTS_HEADER = ["commit", "overall_score", "citation_quality", "status", "description"]
+MUTATION_PROGRAM_CHAR_BUDGET = 2200
+MUTATION_RECENT_ROWS_LIMIT = 5
+
+
+def _compact_text(text: str, max_chars: int) -> str:
+    normalized = " ".join(text.replace("\r\n", "\n").split())
+    if len(normalized) <= max_chars:
+        return normalized
+    suffix = " [已为控制实验上下文长度省略剩余内容]"
+    budget = max_chars - len(suffix)
+    return normalized[: max(0, budget)].rstrip() + suffix
 
 
 def ensure_results_tsv(path: Path) -> None:
@@ -74,6 +85,26 @@ def propose_mutation(
     summary: BenchmarkSummary,
     recent_rows: list[dict[str, str]],
 ) -> MutationProposal:
+    compact_program = _compact_text(
+        json.dumps(program.to_dict(), ensure_ascii=False, separators=(",", ":")),
+        MUTATION_PROGRAM_CHAR_BUDGET,
+    )
+    compact_summary = json.dumps(
+        {
+            "overall_score": summary.overall_score,
+            "accuracy": summary.accuracy,
+            "completeness": summary.completeness,
+            "citation_quality": summary.citation_quality,
+            "recency_handling": summary.recency_handling,
+            "uncertainty_handling": summary.uncertainty_handling,
+            "evidence_coverage": summary.evidence_coverage,
+            "comparative_reasoning": summary.comparative_reasoning,
+            "actionability": summary.actionability,
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    compact_recent_rows = json.dumps(recent_rows[-MUTATION_RECENT_ROWS_LIMIT:], ensure_ascii=False, separators=(",", ":"))
     system_prompt = (
         "你正在为一个 autoresearch 风格的 deep research 对话系统设计下一轮实验。"
         "你只允许修改 program。"
@@ -82,9 +113,9 @@ def propose_mutation(
     )
     user_prompt = (
         "只返回 JSON，字段必须是：description, program。\n\n"
-        f"当前 program：\n{json.dumps(program.to_dict(), ensure_ascii=False, indent=2)}\n\n"
-        f"最新 benchmark 摘要：\n{json.dumps(summary.to_dict(), ensure_ascii=False, indent=2)}\n\n"
-        f"最近实验结果：\n{json.dumps(recent_rows[-8:], ensure_ascii=False, indent=2)}\n\n"
+        f"当前 program：\n{compact_program}\n\n"
+        f"最新 benchmark 摘要：\n{compact_summary}\n\n"
+        f"最近实验结果：\n{compact_recent_rows}\n\n"
         "program 对象必须保持与当前 program 相同的 schema。"
         "本次只能做一个聚焦实验。"
     )

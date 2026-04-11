@@ -12,10 +12,15 @@ from .kimi_client import KimiClient
 PLAN_MAX_TOKENS = 1400
 WEB_RESEARCH_MAX_TOKENS = 4096
 CRITIQUE_MAX_TOKENS = 1800
-PLAN_PROMPT_CHAR_BUDGET = 1600
+PLAN_PROMPT_CHAR_BUDGET = 900
+QUESTION_CHAR_BUDGET = 500
+SYSTEM_OVERVIEW_CHAR_BUDGET = 240
+RULE_ITEM_CHAR_BUDGET = 110
+RULE_ITEM_LIMIT = 6
 ANSWER_PROMPT_CHAR_BUDGET = 1200
 ANSWER_PROMPT_RETRY_CHAR_BUDGET = 700
 CRITIQUE_ANSWER_CHAR_BUDGET = 5000
+CRITIQUE_QUESTION_CHAR_BUDGET = 400
 
 
 def _compact_text(text: str, max_chars: int) -> str:
@@ -51,6 +56,15 @@ def _looks_like_context_limit_error(message: str) -> bool:
     return any(pattern in normalized for pattern in patterns)
 
 
+def _compact_rule_items(title: str, items: list[str]) -> list[str]:
+    limited_items = items[:RULE_ITEM_LIMIT]
+    section = [title]
+    section.extend(f"- {_compact_text(item, RULE_ITEM_CHAR_BUDGET)}" for item in limited_items)
+    if len(items) > RULE_ITEM_LIMIT:
+        section.append(f"- [其余 {len(items) - RULE_ITEM_LIMIT} 条规则已省略以控制上下文长度]")
+    return section
+
+
 def render_history(turns: list[ChatTurn], window: int) -> str:
     recent_turns = turns[-window:] if window > 0 else turns
     if not recent_turns:
@@ -65,25 +79,23 @@ def render_history(turns: list[ChatTurn], window: int) -> str:
 
 def build_system_prompt(program: ResearchProgram) -> str:
     sections = [
-        f"使命：{program.system_overview}",
-        "规划规则：",
-        *[f"- {item}" for item in program.planning_rules],
-        "搜索规则：",
-        *[f"- {item}" for item in program.search_rules],
-        "综合规则：",
-        *[f"- {item}" for item in program.synthesis_rules],
-        "回答要求：",
-        *[f"- {item}" for item in program.answer_requirements],
+        f"使命：{_compact_text(program.system_overview, SYSTEM_OVERVIEW_CHAR_BUDGET)}",
+        *_compact_rule_items("规划规则：", program.planning_rules),
+        *_compact_rule_items("搜索规则：", program.search_rules),
+        *_compact_rule_items("综合规则：", program.synthesis_rules),
+        *_compact_rule_items("回答要求：", program.answer_requirements),
     ]
     return "\n".join(sections)
 
 
 def build_plan_prompt(program: ResearchProgram, question: str, turns: list[ChatTurn]) -> str:
+    history_text = _compact_text(render_history(turns, program.session_window), PLAN_PROMPT_CHAR_BUDGET)
+    compacted_question = _compact_text(question, QUESTION_CHAR_BUDGET)
     return (
         "请为下一次回答先生成一份研究简报。\n\n"
-        f"会话上下文：\n{render_history(turns, program.session_window)}\n\n"
-        f"用户问题：\n{question}\n\n"
-        "要求：请尽量使用简洁要点，不要写成长篇报告，总长度尽量控制在 600 字以内。\n\n"
+        f"会话上下文：\n{history_text}\n\n"
+        f"用户问题：\n{compacted_question}\n\n"
+        "要求：请尽量使用简洁要点，不要写成长篇报告，总长度尽量控制在 400 字以内。\n\n"
         "输出部分：\n"
         "1. 核心问题\n"
         "2. 子问题\n"
@@ -103,6 +115,7 @@ def build_answer_prompt(
 ) -> str:
     history_text = render_history(turns, program.session_window)
     compacted_history = _compact_text(history_text, ANSWER_PROMPT_CHAR_BUDGET)
+    compacted_question = _compact_text(question, QUESTION_CHAR_BUDGET)
     compacted_plan = _compact_text(
         plan,
         ANSWER_PROMPT_RETRY_CHAR_BUDGET if compact_mode else ANSWER_PROMPT_CHAR_BUDGET,
@@ -129,18 +142,19 @@ def build_answer_prompt(
         + 
         f"{history_block}"
         f"研究简报摘要：\n{compacted_plan}\n\n"
-        f"用户问题：\n{question}\n"
+        f"用户问题：\n{compacted_question}\n"
     )
 
 
 def build_critique_prompt(program: ResearchProgram, question: str, answer: str) -> str:
-    rules = "\n".join(f"- {item}" for item in program.critique_rules)
+    rules = "\n".join(f"- {_compact_text(item, RULE_ITEM_CHAR_BUDGET)}" for item in program.critique_rules[:RULE_ITEM_LIMIT])
     compacted_answer = _compact_text(answer, CRITIQUE_ANSWER_CHAR_BUDGET)
+    compacted_question = _compact_text(question, CRITIQUE_QUESTION_CHAR_BUDGET)
     return (
         "请严格批判这份答案。\n"
         "重点关注研究质量，而不是只看文风。\n\n"
         f"批判检查清单：\n{rules}\n\n"
-        f"问题：\n{question}\n\n"
+        f"问题：\n{compacted_question}\n\n"
         f"答案：\n{compacted_answer}\n"
     )
 
