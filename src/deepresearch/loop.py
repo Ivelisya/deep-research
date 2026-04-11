@@ -14,7 +14,7 @@ from .kimi_client import KimiClient
 from .program import load_program, save_program
 
 
-RESULTS_HEADER = ["commit", "overall_score", "citation_score", "status", "description"]
+RESULTS_HEADER = ["commit", "overall_score", "citation_quality", "status", "description"]
 
 
 def ensure_results_tsv(path: Path) -> None:
@@ -50,7 +50,14 @@ def read_results(path: Path) -> list[dict[str, str]]:
     if not path.exists():
         return []
     with path.open("r", encoding="utf-8", newline="") as handle:
-        return list(csv.DictReader(handle, delimiter="\t"))
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    normalized_rows: list[dict[str, str]] = []
+    for row in rows:
+        normalized = dict(row)
+        if "citation_quality" not in normalized and "citation_score" in normalized:
+            normalized["citation_quality"] = normalized.get("citation_score", "")
+        normalized_rows.append(normalized)
+    return normalized_rows
 
 
 def last_keep_commit(path: Path) -> str | None:

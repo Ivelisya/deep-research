@@ -48,6 +48,30 @@ def _status_class(status: str) -> str:
     }.get(status, "status-other")
 
 
+def _status_label(status: str) -> str:
+    return {
+        "keep": "保留",
+        "discard": "丢弃",
+        "crash": "崩溃",
+    }.get(status, status or "-")
+
+
+def _result_kind(row: dict[str, str], index: int) -> str:
+    description = (row.get("description") or "").strip().lower()
+    if description == "baseline":
+        return "基线版本"
+    return f"实验第 {index} 条"
+
+
+def _result_summary(row: dict[str, str]) -> str:
+    description = (row.get("description") or "").strip()
+    if not description:
+        return "-"
+    if description.lower() == "baseline":
+        return "当前起点版本的基准测试结果"
+    return description
+
+
 def _score_history_svg(rows: list[dict[str, str]]) -> str:
     points = [_safe_float(row.get("overall_score")) for row in rows]
     values = [value for value in points if value is not None]
@@ -352,6 +376,8 @@ def build_dashboard(
     best_score = max((_safe_float(row.get("overall_score")) or 0.0) for row in rows) if rows else None
     latest_score = _safe_float(rows[-1].get("overall_score")) if rows else None
     previous_score = _safe_float(rows[-2].get("overall_score")) if len(rows) >= 2 else None
+    latest_keep = next((row for row in reversed(rows) if row.get("status") == "keep"), None)
+    baseline_row = next((row for row in rows if (row.get("description") or "").lower() == "baseline"), None)
 
     repo_branch = repo.current_branch() if repo.is_repo() else "(not a git repo)"
     repo_commit = repo.current_commit(short=True) if repo.is_repo() and repo.has_commits() else "-"
@@ -365,6 +391,8 @@ def build_dashboard(
         ("Benchmark 分数变化", _fmt_delta(latest_run_score, previous_run_score)),
         ("保留 / 丢弃 / 崩溃", f"{keep_count} / {discard_count} / {crash_count}"),
         ("Benchmark 案例数", str(len(cases))),
+        ("基线提交", str(baseline_row.get("commit", "-")) if baseline_row else "-"),
+        ("最新保留提交", str(latest_keep.get("commit", "-")) if latest_keep else "-"),
     ]
 
     card_html = "\n".join(
@@ -392,14 +420,16 @@ def build_dashboard(
         f"""
         <tr>
           <td>{index}</td>
-          <td><span class="status-pill {_status_class(row.get('status', ''))}">{html.escape(row.get('status', '-'))}</span></td>
+          <td>{html.escape(_result_kind(row, index))}</td>
+          <td><span class="status-pill {_status_class(row.get('status', ''))}">{html.escape(_status_label(row.get('status', '-')))}</span></td>
           <td>{html.escape(row.get('commit', '-'))}</td>
           <td>{html.escape(row.get('overall_score', '-'))}</td>
-          <td>{html.escape(row.get('description', '-'))}</td>
+          <td>{html.escape(row.get('citation_quality', row.get('citation_score', '-')))}</td>
+          <td>{html.escape(_result_summary(row))}</td>
         </tr>
         """
         for index, row in enumerate(rows, start=1)
-    ) or '<tr><td colspan="5" class="empty-cell">目前 results.tsv 还没有记录。请先运行 <code>iterate --rounds 1</code>。</td></tr>'
+    ) or '<tr><td colspan="6" class="empty-cell">目前 results.tsv 还没有记录。请先运行 <code>iterate --rounds 1</code>。</td></tr>'
 
     latest_case_rows = ""
     if latest_run:
@@ -433,6 +463,18 @@ def build_dashboard(
         """
         for item in proposals[:8]
     ) or '<div class="empty-state">目前还没有变异提案。请先运行 <code>iterate</code> 来生成。</div>'
+
+    latest_result_explainer = f"""
+    <div class="panel" style="margin-top:16px; padding:18px;">
+      <div class="section-kicker">如何阅读</div>
+      <div style="font-size:20px; font-weight:700; margin-top:6px;">实验账本说明</div>
+      <p style="margin:10px 0 0; color:var(--muted); line-height:1.65;">
+        每一行都代表一次被记录的实验版本。<code>基线版本</code> 是当前起点的 benchmark 成绩；
+        后续行是模型提出 prompt 改动后的候选版本。<code>保留</code> 代表这版分数更高并留下来，
+        <code>丢弃</code> 代表跑过但没有超过当前最佳，<code>崩溃</code> 代表这轮执行失败。
+      </p>
+    </div>
+    """
 
     recent_run_cards = "\n".join(
         f"""
@@ -942,9 +984,11 @@ def build_dashboard(
             <thead>
               <tr>
                 <th>#</th>
-                <th>状态</th>
+                <th>记录类型</th>
+                <th>实验结论</th>
                 <th>提交</th>
                 <th>总分</th>
+                <th>引用质量</th>
                 <th>说明</th>
               </tr>
             </thead>
@@ -953,6 +997,7 @@ def build_dashboard(
             </tbody>
           </table>
         </div>
+        {latest_result_explainer}
       </div>
       <div>
         <div class="section-head">
@@ -986,12 +1031,12 @@ def build_dashboard(
           <thead>
             <tr>
               <th>案例</th>
-              <th>Overall</th>
-              <th>Accuracy</th>
-              <th>Citation</th>
-              <th>Evidence</th>
-              <th>Compare</th>
-              <th>Action</th>
+              <th>总分</th>
+              <th>准确性</th>
+              <th>引用质量</th>
+              <th>证据覆盖</th>
+              <th>比较推理</th>
+              <th>可执行性</th>
               <th>原因</th>
               <th>标记</th>
             </tr>
