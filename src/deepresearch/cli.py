@@ -1,19 +1,41 @@
 from __future__ import annotations
 
 import argparse
+import webbrowser
 from datetime import datetime
 from pathlib import Path
 
-from openai import AuthenticationError
+from openai import AuthenticationError, PermissionDeniedError
 
 from .benchmark import run_benchmark
 from .config import ChatTurn
 from .env import load_dotenv
 from .git_ops import GitRepo
-from .kimi_client import KimiClient
+from .kimi_client import KimiClient, explain_api_error, resolve_runtime_config
 from .loop import ensure_results_tsv, last_keep_commit, read_results, run_autoresearch_loop
 from .program import load_program
 from .runtime import load_session, run_research_turn, save_session
+from .visualize import build_dashboard
+
+
+def make_progress_printer(prefix: str):
+    def emit(message: str) -> None:
+        print(f"[{prefix}] {message}", flush=True)
+
+    return emit
+
+
+def add_runtime_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Model name. Defaults to KIMI_MODEL / MOONSHOT_MODEL / kimi-k2.5.",
+    )
+    parser.add_argument(
+        "--base-url",
+        default=None,
+        help="API base URL. Defaults to KIMI_BASE_URL / MOONSHOT_BASE_URL / https://api.moonshot.cn/v1.",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -31,21 +53,21 @@ def build_parser() -> argparse.ArgumentParser:
     chat_parser.add_argument("question", help="Question to research.")
     chat_parser.add_argument("--session", default="default", help="Session name for conversation memory.")
     chat_parser.add_argument("--fresh", action="store_true", help="Ignore saved session history.")
-    chat_parser.add_argument("--model", default="kimi-k2.5")
     chat_parser.add_argument("--artifacts-dir", default="artifacts")
+    add_runtime_args(chat_parser)
 
     bench_parser = subparsers.add_parser("benchmark", help="Run the fixed benchmark suite on the current program.")
-    bench_parser.add_argument("--model", default="kimi-k2.5")
     bench_parser.add_argument("--benchmark-file", default="benchmarks/default.jsonl")
     bench_parser.add_argument("--artifacts-dir", default="artifacts")
+    add_runtime_args(bench_parser)
 
     iterate_parser = subparsers.add_parser("iterate", help="Run the autoresearch loop.")
-    iterate_parser.add_argument("--model", default="kimi-k2.5")
     iterate_parser.add_argument("--benchmark-file", default="benchmarks/default.jsonl")
     iterate_parser.add_argument("--artifacts-dir", default="artifacts")
     iterate_parser.add_argument("--rounds", type=int, default=3)
     iterate_parser.add_argument("--forever", action="store_true")
     iterate_parser.add_argument("--push-on-keep", action="store_true")
+    add_runtime_args(iterate_parser)
 
     restore_parser = subparsers.add_parser("restore", help="Reset git to the last kept commit.")
     restore_parser.add_argument("--commit", default=None, help="Restore to a specific commit instead of the last keep.")
@@ -56,12 +78,42 @@ def build_parser() -> argparse.ArgumentParser:
     status_parser = subparsers.add_parser("status", help="Show git and results status.")
     status_parser.add_argument("--results-file", default="results.tsv")
 
+    visualize_parser = subparsers.add_parser("visualize", help="Build a local HTML dashboard for benchmark and iteration results.")
+    visualize_parser.add_argument("--results-file", default="results.tsv")
+    visualize_parser.add_argument("--benchmark-file", default="benchmarks/default.jsonl")
+    visualize_parser.add_argument("--artifacts-dir", default="artifacts")
+    visualize_parser.add_argument("--output", default="artifacts/dashboard.html")
+    visualize_parser.add_argument("--open", action="store_true", dest="open_browser", help="Open the generated dashboard in the default browser.")
+
     return parser
 
 
 def default_tag() -> str:
     now = datetime.now()
     return now.strftime("%b%d").lower()
+
+
+def build_client(args: argparse.Namespace) -> KimiClient:
+    return KimiClient(model=getattr(args, "model", None), base_url=getattr(args, "base_url", None))
+
+
+def build_dashboard_for_paths(
+    *,
+    benchmark_file: str = "benchmarks/default.jsonl",
+    results_file: str = "results.tsv",
+    artifacts_dir: str = "artifacts",
+    output_file: str | None = None,
+) -> Path:
+    output_path = Path(output_file) if output_file else Path(artifacts_dir) / "dashboard.html"
+    return build_dashboard(
+        repo_root=Path.cwd(),
+        benchmark_path=Path(benchmark_file),
+        results_path=Path(results_file),
+        artifacts_dir=Path(artifacts_dir),
+        output_path=output_path,
+        program_path=Path("program.md"),
+        sessions_dir=Path("sessions"),
+    )
 
 
 def setup_repo(tag: str | None, branch_prefix: str, remote_url: str | None) -> None:
@@ -95,7 +147,9 @@ def setup_repo(tag: str | None, branch_prefix: str, remote_url: str | None) -> N
 
 
 def run_chat_command(args: argparse.Namespace) -> None:
-    client = KimiClient(model=args.model)
+    client = build_client(args)
+    progress = make_progress_printer("chat")
+    progress(f"backend={client.runtime.backend} model={client.runtime.model}")
     program = load_program(Path("program.md"))
     sessions_dir = Path("sessions")
     session_path = sessions_dir / f"{args.session}.json"
@@ -107,6 +161,7 @@ def run_chat_command(args: argparse.Namespace) -> None:
         question=args.question,
         turns=history,
         output_dir=output_dir,
+        progress_callback=progress,
     )
     history.extend(
         [
@@ -117,10 +172,14 @@ def run_chat_command(args: argparse.Namespace) -> None:
     save_session(session_path, history)
     print(run.answer)
     print(f"\n[artifacts={output_dir}]")
+    dashboard_path = build_dashboard_for_paths(artifacts_dir=args.artifacts_dir)
+    print(f"[dashboard={dashboard_path.resolve()}]")
 
 
 def run_benchmark_command(args: argparse.Namespace) -> None:
-    client = KimiClient(model=args.model)
+    client = build_client(args)
+    progress = make_progress_printer("benchmark")
+    progress(f"backend={client.runtime.backend} model={client.runtime.model}")
     program = load_program(Path("program.md"))
     output_dir = Path(args.artifacts_dir) / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-benchmark"
     summary, _ = run_benchmark(
@@ -128,16 +187,24 @@ def run_benchmark_command(args: argparse.Namespace) -> None:
         program=program,
         benchmark_path=Path(args.benchmark_file),
         output_dir=output_dir,
+        progress_callback=progress,
     )
     print(f"overall_score={summary.overall_score:.4f}")
     print(f"citation_quality={summary.citation_quality:.4f}")
     print(f"recency_handling={summary.recency_handling:.4f}")
     print(f"case_count={summary.case_count}")
     print(f"[artifacts={output_dir}]")
+    dashboard_path = build_dashboard_for_paths(
+        benchmark_file=args.benchmark_file,
+        artifacts_dir=args.artifacts_dir,
+    )
+    print(f"[dashboard={dashboard_path.resolve()}]")
 
 
 def run_iterate_command(args: argparse.Namespace) -> None:
-    client = KimiClient(model=args.model)
+    client = build_client(args)
+    progress = make_progress_printer("iterate")
+    progress(f"backend={client.runtime.backend} model={client.runtime.model}")
     summary = run_autoresearch_loop(
         client,
         repo_root=Path.cwd(),
@@ -148,8 +215,14 @@ def run_iterate_command(args: argparse.Namespace) -> None:
         rounds=None if args.forever else args.rounds,
         forever=args.forever,
         push_on_keep=args.push_on_keep,
+        progress_callback=progress,
     )
     print(f"best_overall_score={summary.overall_score:.4f}")
+    dashboard_path = build_dashboard_for_paths(
+        benchmark_file=args.benchmark_file,
+        artifacts_dir=args.artifacts_dir,
+    )
+    print(f"[dashboard={dashboard_path.resolve()}]")
 
 
 def run_restore_command(args: argparse.Namespace) -> None:
@@ -182,6 +255,16 @@ def run_status_command(args: argparse.Namespace) -> None:
             print(f"commit={repo.current_commit(short=True)}")
     else:
         print("branch=(not a git repo)")
+    runtime = resolve_runtime_config()
+    print(f"backend={runtime.backend}")
+    print(f"model={runtime.model}")
+    print(f"base_url={runtime.base_url}")
+    print(f"api_key_present={bool(runtime.api_key)}")
+    print(f"api_key_source={runtime.api_key_source}")
+    print(f"api_key_kind={runtime.api_key_kind}")
+    print(f"config_compatibility={runtime.compatibility}")
+    if runtime.recommendation:
+        print(f"recommendation={runtime.recommendation}")
     rows = read_results(Path(args.results_file))
     print(f"results_rows={len(rows)}")
     if rows:
@@ -189,6 +272,18 @@ def run_status_command(args: argparse.Namespace) -> None:
         print(f"last_status={last['status']}")
         print(f"last_score={last['overall_score']}")
         print(f"last_description={last['description']}")
+
+
+def run_visualize_command(args: argparse.Namespace) -> None:
+    output_path = build_dashboard_for_paths(
+        benchmark_file=args.benchmark_file,
+        results_file=args.results_file,
+        artifacts_dir=args.artifacts_dir,
+        output_file=args.output,
+    )
+    print(f"dashboard={output_path.resolve()}")
+    if args.open_browser:
+        webbrowser.open(output_path.resolve().as_uri())
 
 
 def main() -> None:
@@ -210,10 +305,12 @@ def main() -> None:
             run_push_command(args)
         elif args.command == "status":
             run_status_command(args)
-    except AuthenticationError:
-        raise SystemExit(
-            "Kimi authentication failed. Replace MOONSHOT_API_KEY with a valid API key and try again."
-        )
+        elif args.command == "visualize":
+            run_visualize_command(args)
+    except AuthenticationError as exc:
+        raise SystemExit(explain_api_error(exc, model=getattr(args, "model", None), base_url=getattr(args, "base_url", None)))
+    except PermissionDeniedError as exc:
+        raise SystemExit(explain_api_error(exc, model=getattr(args, "model", None), base_url=getattr(args, "base_url", None)))
     except KeyboardInterrupt:
         raise SystemExit("Interrupted by user.")
     except Exception as exc:

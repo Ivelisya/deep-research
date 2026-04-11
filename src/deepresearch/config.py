@@ -47,6 +47,7 @@ class ResearchRun:
     critique: str
     usage: dict[str, Any]
     trace: list[dict[str, Any]]
+    prompts: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

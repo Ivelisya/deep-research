@@ -4,6 +4,7 @@ import json
 import re
 from dataclasses import asdict
 from pathlib import Path
+from typing import Callable
 
 from .config import BenchmarkCase, BenchmarkSummary, CaseReport, CaseScore, ResearchProgram
 from .kimi_client import KimiClient
@@ -129,19 +130,24 @@ def run_benchmark(
     program: ResearchProgram,
     benchmark_path: Path,
     output_dir: Path,
+    progress_callback: Callable[[str], None] | None = None,
 ) -> tuple[BenchmarkSummary, list[CaseReport]]:
     output_dir.mkdir(parents=True, exist_ok=True)
+    emit = progress_callback or (lambda _message: None)
     cases = load_benchmark_cases(benchmark_path)
+    emit(f"Loaded {len(cases)} benchmark cases from {benchmark_path}.")
     reports: list[CaseReport] = []
 
     for index, case in enumerate(cases, start=1):
         case_dir = output_dir / f"{index:02d}-{case.id}"
+        emit(f"Running case {index}/{len(cases)}: {case.id}")
         run = run_research_turn(
             client,
             program=program,
             question=case.question,
             turns=[],
             output_dir=case_dir,
+            progress_callback=lambda message, case_id=case.id: emit(f"{case_id}: {message}"),
         )
         score = judge_case(
             client,
@@ -163,6 +169,7 @@ def run_benchmark(
         )
 
     summary = summarize_reports(reports)
+    emit(f"Benchmark finished. overall_score={summary.overall_score:.4f}")
     (output_dir / "summary.json").write_text(
         json.dumps(summary.to_dict(), ensure_ascii=False, indent=2),
         encoding="utf-8",

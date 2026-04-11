@@ -30,6 +30,12 @@
 python -m src.deepresearch.cli chat "请联网调研 AI coding agent 的最新趋势"
 ```
 
+如果你需要覆盖默认接口地址或模型，也可以这样运行：
+
+```cmd
+python -m src.deepresearch.cli chat "请联网调研 AI coding agent 的最新趋势" --base-url https://api.moonshot.cn/v1 --model kimi-k2.5
+```
+
 这会：
 
 1. 读取 `program.md`
@@ -123,14 +129,24 @@ python -m src.deepresearch.cli push
 在项目根目录创建 `.env`：
 
 ```env
-MOONSHOT_API_KEY=your-kimi-api-key
+MOONSHOT_API_KEY=your-moonshot-open-platform-key
+KIMI_MODEL=kimi-k2.5
+KIMI_BASE_URL=https://api.moonshot.cn/v1
 ```
 
 或者在 `cmd` 中临时设置：
 
 ```cmd
-set MOONSHOT_API_KEY=your-kimi-api-key
+set MOONSHOT_API_KEY=your-moonshot-open-platform-key
 ```
+
+## 排错
+
+- 这个项目默认调用的是 Moonshot 开放平台接口：`https://api.moonshot.cn/v1`
+- 如果你填的是 `sk-kimi-...` 这类 Kimi Code key，程序现在会在本地直接判定为不兼容，不再先撞到 401/403 再报错
+- 可以先运行 `python -m src.deepresearch.cli status` 查看当前解析到的 `model`、`base_url`、`api_key_kind` 和 `config_compatibility`
+- 如果你看到 “only available for Coding Agents”，说明当前 key 即使切到 `https://api.kimi.com/coding/v1`，也仍然只允许官方支持的 Coding Agent，不支持这个仓库这种直接 API 调用方式
+- 这个仓库要正常运行联网 research，仍然需要 Moonshot 开放平台 key：<https://platform.kimi.com/console/api-keys>
 
 ## 注意
 

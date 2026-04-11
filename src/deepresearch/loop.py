@@ -5,6 +5,7 @@ import json
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
+from typing import Callable
 
 from .benchmark import run_benchmark
 from .config import BenchmarkSummary, MutationProposal, ResearchProgram
@@ -129,7 +130,9 @@ def run_autoresearch_loop(
     rounds: int | None,
     forever: bool,
     push_on_keep: bool,
+    progress_callback: Callable[[str], None] | None = None,
 ) -> BenchmarkSummary:
+    emit = progress_callback or (lambda _message: None)
     repo = GitRepo(repo_root)
     if not repo.is_repo():
         raise RuntimeError("Not a git repository. Run the setup command first.")
@@ -140,11 +143,13 @@ def run_autoresearch_loop(
     ensure_results_tsv(results_path)
     current_program = load_program(program_path)
     baseline_dir = artifacts_root / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-baseline"
+    emit("Running baseline benchmark...")
     best_summary, _ = run_benchmark(
         client,
         program=current_program,
         benchmark_path=benchmark_path,
         output_dir=baseline_dir,
+        progress_callback=lambda message: emit(f"baseline: {message}"),
     )
     current_commit = repo.current_commit(short=True)
     existing_rows = read_results(results_path)
@@ -161,6 +166,7 @@ def run_autoresearch_loop(
     while forever or (rounds is not None and iteration < rounds):
         iteration += 1
         base_commit = repo.current_commit(short=True)
+        emit(f"Starting round {iteration} from commit {base_commit}.")
         current_program = load_program(program_path)
         recent_rows = read_results(results_path)
         proposal = propose_mutation(
@@ -169,12 +175,14 @@ def run_autoresearch_loop(
             summary=best_summary,
             recent_rows=recent_rows,
         )
+        emit(f"Proposed mutation: {proposal.description}")
 
         round_tag = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-round-{iteration:04d}"
         round_dir = artifacts_root / round_tag
         write_mutation_artifact(round_dir, proposal, base_commit)
         save_program(proposal.program, program_path)
         candidate_commit = repo.commit_paths(["program.md"], f"experiment: {proposal.description}")
+        emit(f"Created candidate commit {candidate_commit}. Running benchmark...")
 
         try:
             summary, _ = run_benchmark(
@@ -182,6 +190,7 @@ def run_autoresearch_loop(
                 program=proposal.program,
                 benchmark_path=benchmark_path,
                 output_dir=round_dir / "benchmark",
+                progress_callback=lambda message, round_number=iteration: emit(f"round {round_number}: {message}"),
             )
         except Exception:
             repo.reset_hard(base_commit)
@@ -192,6 +201,7 @@ def run_autoresearch_loop(
                 status="crash",
                 description=proposal.description,
             )
+            emit(f"Round {iteration} crashed. Reset back to {base_commit}.")
             continue
 
         if summary.overall_score > best_summary.overall_score:
@@ -203,10 +213,15 @@ def run_autoresearch_loop(
                 status="keep",
                 description=proposal.description,
             )
+            emit(
+                f"Round {iteration} kept. score={summary.overall_score:.4f} "
+                f"(best={best_summary.overall_score:.4f})"
+            )
             if push_on_keep:
                 if not repo.has_remote():
                     raise RuntimeError("push_on_keep requested, but no git remote named origin exists.")
                 repo.push_current()
+                emit("Pushed kept commit to origin.")
         else:
             append_result(
                 results_path,
@@ -216,5 +231,9 @@ def run_autoresearch_loop(
                 description=proposal.description,
             )
             repo.reset_hard(base_commit)
+            emit(
+                f"Round {iteration} discarded. score={summary.overall_score:.4f} "
+                f"(best={best_summary.overall_score:.4f}). Reset back to {base_commit}."
+            )
 
     return best_summary

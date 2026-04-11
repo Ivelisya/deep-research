@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict
 from pathlib import Path
+from typing import Callable
 
 from .config import ChatTurn, ResearchProgram, ResearchRun
 from .kimi_client import KimiClient
@@ -77,22 +78,30 @@ def run_research_turn(
     question: str,
     turns: list[ChatTurn] | None = None,
     output_dir: Path | None = None,
+    progress_callback: Callable[[str], None] | None = None,
 ) -> ResearchRun:
     history = turns or []
+    emit = progress_callback or (lambda _message: None)
     system_prompt = build_system_prompt(program)
+    plan_prompt = build_plan_prompt(program, question, history)
+    emit("Planning research brief...")
     plan = client.text(
         system_prompt=system_prompt,
-        user_prompt=build_plan_prompt(program, question, history),
+        user_prompt=plan_prompt,
         max_tokens=2400,
     )
+    answer_prompt = build_answer_prompt(program, question, history, plan)
+    emit("Running web research...")
     answer_result = client.web_research(
         system_prompt=system_prompt,
-        user_prompt=build_answer_prompt(program, question, history, plan),
+        user_prompt=answer_prompt,
         max_tokens=8192,
     )
+    critique_prompt = build_critique_prompt(program, question, answer_result.content)
+    emit("Reviewing answer quality...")
     critique = client.text(
         system_prompt=system_prompt,
-        user_prompt=build_critique_prompt(program, question, answer_result.content),
+        user_prompt=critique_prompt,
         max_tokens=2400,
     )
     run = ResearchRun(
@@ -102,9 +111,17 @@ def run_research_turn(
         critique=critique,
         usage=answer_result.usage,
         trace=answer_result.trace,
+        prompts={
+            "system_prompt": system_prompt,
+            "plan_prompt": plan_prompt,
+            "answer_prompt": answer_prompt,
+            "critique_prompt": critique_prompt,
+        },
     )
     if output_dir is not None:
+        emit(f"Saving artifacts to {output_dir}...")
         save_research_run(run, output_dir)
+    emit("Finished.")
     return run
 
 
@@ -113,6 +130,11 @@ def save_research_run(run: ResearchRun, output_dir: Path) -> None:
     (output_dir / "plan.md").write_text(run.plan, encoding="utf-8")
     (output_dir / "answer.md").write_text(run.answer, encoding="utf-8")
     (output_dir / "critique.md").write_text(run.critique, encoding="utf-8")
+    if run.prompts:
+        prompts_dir = output_dir / "prompts"
+        prompts_dir.mkdir(parents=True, exist_ok=True)
+        for name, content in run.prompts.items():
+            (prompts_dir / f"{name}.md").write_text(content, encoding="utf-8")
     (output_dir / "trace.json").write_text(
         json.dumps(run.trace, ensure_ascii=False, indent=2),
         encoding="utf-8",
