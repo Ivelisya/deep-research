@@ -148,6 +148,36 @@ def _case_score_bars(reports: list[dict[str, Any]]) -> str:
     return "\n".join(bars)
 
 
+def _latest_summary_metric_cards(summary: dict[str, Any] | None) -> str:
+    if not summary:
+        return '<div class="empty-state">目前还没有最新 benchmark 摘要。</div>'
+
+    metric_pairs = [
+        ("准确性", summary.get("accuracy")),
+        ("完整性", summary.get("completeness")),
+        ("引用质量", summary.get("citation_quality")),
+        ("时效处理", summary.get("recency_handling")),
+        ("清晰度", summary.get("clarity")),
+        ("不确定性处理", summary.get("uncertainty_handling")),
+        ("证据覆盖", summary.get("evidence_coverage")),
+        ("比较推理", summary.get("comparative_reasoning")),
+        ("可执行性", summary.get("actionability")),
+    ]
+    cards = []
+    for label, raw_value in metric_pairs:
+        value = _safe_float(raw_value)
+        display = f"{value:.4f}" if value is not None else "-"
+        cards.append(
+            f"""
+            <article class="metric-card">
+              <div class="metric-label">{html.escape(label)}</div>
+              <div class="metric-value">{html.escape(display)}</div>
+            </article>
+            """
+        )
+    return "\n".join(cards)
+
+
 def _collect_benchmark_runs(artifacts_dir: Path) -> list[dict[str, Any]]:
     if not artifacts_dir.exists():
         return []
@@ -381,14 +411,17 @@ def build_dashboard(
             <tr>
               <td>{html.escape(str(case.get('id', '-')))}</td>
               <td>{html.escape(str(score.get('overall_score', '-')))}</td>
+              <td>{html.escape(str(score.get('accuracy', '-')))}</td>
               <td>{html.escape(str(score.get('citation_quality', '-')))}</td>
-              <td>{html.escape(str(score.get('recency_handling', '-')))}</td>
+              <td>{html.escape(str(score.get('evidence_coverage', '-')))}</td>
+              <td>{html.escape(str(score.get('comparative_reasoning', '-')))}</td>
+              <td>{html.escape(str(score.get('actionability', '-')))}</td>
               <td>{html.escape(str(score.get('short_reason', '-')))}</td>
               <td>{html.escape(flags)}</td>
             </tr>
             """
     else:
-        latest_case_rows = '<tr><td colspan="6" class="empty-cell">目前还没有 benchmark 报告。</td></tr>'
+        latest_case_rows = '<tr><td colspan="9" class="empty-cell">目前还没有 benchmark 报告。</td></tr>'
 
     proposal_cards = "\n".join(
         f"""
@@ -945,14 +978,20 @@ def build_dashboard(
       <div class="case-bars">
         {_case_score_bars(latest_run['reports'] if latest_run else [])}
       </div>
+      <div class="metrics" style="margin-top:16px;">
+        {_latest_summary_metric_cards(latest_run['summary'] if latest_run else None)}
+      </div>
       <div class="panel" style="margin-top:16px;">
         <table>
           <thead>
             <tr>
               <th>案例</th>
               <th>Overall</th>
+              <th>Accuracy</th>
               <th>Citation</th>
-              <th>Recency</th>
+              <th>Evidence</th>
+              <th>Compare</th>
+              <th>Action</th>
               <th>原因</th>
               <th>标记</th>
             </tr>

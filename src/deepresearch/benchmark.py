@@ -13,6 +13,7 @@ from .runtime import run_research_turn
 
 DATE_RE = re.compile(r"\b(20\d{2}|19\d{2})\b")
 URL_RE = re.compile(r"https?://\S+")
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
 def load_benchmark_cases(path: Path) -> list[BenchmarkCase]:
@@ -30,15 +31,29 @@ def heuristic_flags(case: BenchmarkCase, answer: str, trace: list[dict[str, obje
     tool_calls = sum(len(step.get("tool_calls", [])) for step in trace)
     date_count = len(DATE_RE.findall(answer))
     url_count = len(URL_RE.findall(answer))
+    content_units = len(answer.split()) + len(CJK_RE.findall(answer)) * 0.6
     if case.requires_recency and tool_calls == 0:
         flags.append("missing_web_search")
     if case.requires_recency and date_count == 0:
         flags.append("missing_explicit_dates")
     if case.requires_citations and url_count == 0:
         flags.append("missing_clickable_links")
-    if len(answer.split()) < 180:
+    if content_units < 180:
         flags.append("too_brief")
     return flags
+
+
+SCORE_FIELDS = [
+    "accuracy",
+    "completeness",
+    "citation_quality",
+    "recency_handling",
+    "clarity",
+    "uncertainty_handling",
+    "evidence_coverage",
+    "comparative_reasoning",
+    "actionability",
+]
 
 
 def judge_case(
@@ -66,9 +81,10 @@ def judge_case(
         f"答案：\n{answer}\n\n"
         f"自我批判：\n{critique}\n\n"
         f"工具调用轨迹摘要：\n{json.dumps(trace, ensure_ascii=False)}\n\n"
-        "请返回 JSON，对以下字段打分："
+        "请返回 JSON，对以下字段按 0-10 分打分："
         "accuracy, completeness, citation_quality, recency_handling, clarity, "
-        "uncertainty_handling, overall_score, short_reason。"
+        "uncertainty_handling, evidence_coverage, comparative_reasoning, actionability, "
+        "overall_score, short_reason。"
     )
     payload = client.json_object(system_prompt=system_prompt, user_prompt=user_prompt)
 
@@ -79,6 +95,9 @@ def judge_case(
         recency_handling=float(payload.get("recency_handling", 0.0)),
         clarity=float(payload.get("clarity", 0.0)),
         uncertainty_handling=float(payload.get("uncertainty_handling", 0.0)),
+        evidence_coverage=float(payload.get("evidence_coverage", 0.0)),
+        comparative_reasoning=float(payload.get("comparative_reasoning", 0.0)),
+        actionability=float(payload.get("actionability", 0.0)),
         overall_score=float(payload.get("overall_score", 0.0)),
         short_reason=str(payload.get("short_reason", "")),
     )
@@ -87,23 +106,18 @@ def judge_case(
     if "missing_web_search" in flags:
         score.recency_handling = min(score.recency_handling, 3.0)
         score.citation_quality = min(score.citation_quality, 4.0)
+        score.evidence_coverage = min(score.evidence_coverage, 4.0)
     if "missing_explicit_dates" in flags:
         score.recency_handling = min(score.recency_handling, 4.0)
     if "missing_clickable_links" in flags:
         score.citation_quality = min(score.citation_quality, 3.0)
     if "too_brief" in flags:
         score.completeness = min(score.completeness, 5.0)
+        score.evidence_coverage = min(score.evidence_coverage, 5.0)
+        score.actionability = min(score.actionability, 5.0)
 
     score.overall_score = round(
-        (
-            score.accuracy
-            + score.completeness
-            + score.citation_quality
-            + score.recency_handling
-            + score.clarity
-            + score.uncertainty_handling
-        )
-        / 6.0,
+        sum(float(getattr(score, field)) for field in SCORE_FIELDS) / len(SCORE_FIELDS),
         4,
     )
     score.heuristic_flags = flags
@@ -120,6 +134,9 @@ def summarize_reports(reports: list[CaseReport]) -> BenchmarkSummary:
         recency_handling=round(sum(item.score.recency_handling for item in reports) / count, 4),
         clarity=round(sum(item.score.clarity for item in reports) / count, 4),
         uncertainty_handling=round(sum(item.score.uncertainty_handling for item in reports) / count, 4),
+        evidence_coverage=round(sum(item.score.evidence_coverage for item in reports) / count, 4),
+        comparative_reasoning=round(sum(item.score.comparative_reasoning for item in reports) / count, 4),
+        actionability=round(sum(item.score.actionability for item in reports) / count, 4),
         case_count=len(reports),
     )
 

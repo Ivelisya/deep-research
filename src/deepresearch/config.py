@@ -58,6 +58,9 @@ class CaseScore:
     recency_handling: float
     clarity: float
     uncertainty_handling: float
+    evidence_coverage: float
+    comparative_reasoning: float
+    actionability: float
     overall_score: float
     short_reason: str
     heuristic_flags: list[str] = field(default_factory=list)
@@ -82,6 +85,9 @@ class BenchmarkSummary:
     recency_handling: float
     clarity: float
     uncertainty_handling: float
+    evidence_coverage: float
+    comparative_reasoning: float
+    actionability: float
     case_count: int
 
     def to_dict(self) -> dict[str, Any]:

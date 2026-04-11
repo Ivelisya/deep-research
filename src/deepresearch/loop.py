@@ -115,6 +115,9 @@ def empty_summary() -> BenchmarkSummary:
         recency_handling=0.0,
         clarity=0.0,
         uncertainty_handling=0.0,
+        evidence_coverage=0.0,
+        comparative_reasoning=0.0,
+        actionability=0.0,
         case_count=0,
     )
 

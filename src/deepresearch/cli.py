@@ -78,6 +78,10 @@ def build_parser() -> argparse.ArgumentParser:
     status_parser = subparsers.add_parser("status", help="显示 git 状态和实验结果状态。")
     status_parser.add_argument("--results-file", default="results.tsv")
 
+    clear_session_parser = subparsers.add_parser("clear-session", help="清除保存的会话历史。")
+    clear_session_parser.add_argument("--session", default="default", help="要清除的 session 名称。")
+    clear_session_parser.add_argument("--all", action="store_true", help="清除 sessions 目录下的全部会话。")
+
     visualize_parser = subparsers.add_parser("visualize", help="生成本地 HTML 看板，展示 benchmark 和迭代结果。")
     visualize_parser.add_argument("--results-file", default="results.tsv")
     visualize_parser.add_argument("--benchmark-file", default="benchmarks/default.jsonl")
@@ -190,8 +194,15 @@ def run_benchmark_command(args: argparse.Namespace) -> None:
         progress_callback=progress,
     )
     print(f"overall_score={summary.overall_score:.4f}")
+    print(f"accuracy={summary.accuracy:.4f}")
+    print(f"completeness={summary.completeness:.4f}")
     print(f"citation_quality={summary.citation_quality:.4f}")
     print(f"recency_handling={summary.recency_handling:.4f}")
+    print(f"clarity={summary.clarity:.4f}")
+    print(f"uncertainty_handling={summary.uncertainty_handling:.4f}")
+    print(f"evidence_coverage={summary.evidence_coverage:.4f}")
+    print(f"comparative_reasoning={summary.comparative_reasoning:.4f}")
+    print(f"actionability={summary.actionability:.4f}")
     print(f"case_count={summary.case_count}")
     print(f"[artifacts={output_dir}]")
     dashboard_path = build_dashboard_for_paths(
@@ -274,6 +285,30 @@ def run_status_command(args: argparse.Namespace) -> None:
         print(f"last_description={last['description']}")
 
 
+def run_clear_session_command(args: argparse.Namespace) -> None:
+    sessions_dir = Path("sessions")
+    sessions_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.all:
+        targets = sorted(sessions_dir.glob("*.json"))
+        if not targets:
+            print("sessions 目录下没有可清除的会话文件。")
+        else:
+            for path in targets:
+                path.unlink()
+            print(f"已清除 {len(targets)} 个会话文件。")
+    else:
+        target = sessions_dir / f"{args.session}.json"
+        if not target.exists():
+            print(f"未找到会话文件：{target}")
+        else:
+            target.unlink()
+            print(f"已清除会话：{args.session}")
+
+    dashboard_path = build_dashboard_for_paths()
+    print(f"[dashboard={dashboard_path.resolve()}]")
+
+
 def run_visualize_command(args: argparse.Namespace) -> None:
     output_path = build_dashboard_for_paths(
         benchmark_file=args.benchmark_file,
@@ -305,6 +340,8 @@ def main() -> None:
             run_push_command(args)
         elif args.command == "status":
             run_status_command(args)
+        elif args.command == "clear-session":
+            run_clear_session_command(args)
         elif args.command == "visualize":
             run_visualize_command(args)
     except AuthenticationError as exc:
